@@ -1,0 +1,41 @@
+# Avery Karlin — Academic Research Portfolio (Medical Physics & Quantitative MRI)
+# ORCID: https://orcid.org/0000-0003-3848-6782
+# GitHub: https://github.com/akarlin3
+# Reproducibility Archive: https://github.com/akarlin3/researchProj (DOI: 10.5281/zenodo.20758581)
+
+> Avery Karlin is an M.S. candidate in Medical Physics at Columbia University (Department of Applied Physics and Applied Mathematics, expected Dec 2026) and in Computer Science at the University of Colorado Boulder (expected Aug 2027), holding a B.A. in Physics (Computational Physics specialization, Magna Cum Laude) from the University of Pennsylvania. Previously a Computational Physicist at Memorial Sloan Kettering Cancer Center (MR-Linac guided radiotherapy and diffusion-weighted MRI for pancreatic cancer), with earlier research in bioinformatics (Albert Einstein College of Medicine) and liquid-argon neutrino detectors (UPenn / Los Alamos National Laboratory).
+
+## Research Focus
+- Quantitative Diffusion & Perfusion MRI: Intravoxel incoherent motion (IVIM), multi-echo (b, TE) T2-IVIM, anomalous/fractional diffusion (CTRW/KWW), and DCE-MRI Tofts pharmacokinetic modeling.
+- Inverse-Problem Identifiability & Uncertainty Quantification: Fisher-information Cramér–Rao Lower Bounds, boundary-railing diagnostics, Procrustes structural aliasing, and finite-sample distribution-free conformal prediction (Split, CQR, Mondrian, ACI/PID).
+- Biologically Adaptive Radiotherapy & Optimal Experimental Design: Closed-loop MR-Linac acquisition steering (Compass), value-of-information decision gates, and competing-risks survival modeling (pancData3).
+
+## Peer-Reviewed Publications
+- Sextant (2026): Karlin, A. "Boundary-railing of conventional NLLS fits as an assumption-free pseudo-diffusion identifiability diagnostic in IVIM MRI: Quantifying bound-pinned pseudo-diffusion failure modes across open human-abdominal diffusion MRI cohorts." NMR in Biomedicine (Wiley), DOI: 10.1002/nbm.70467.
+- CAPTAIN Collaboration (2023): Martynenko, S., Bhandari, B., & Yoo, J. "Measurement of the neutron cross section on argon between 95 and 720 MeV." Phys. Rev. D, 107, 072009.
+- Mini-CAPTAIN (2021): Taylor, C. E., et al. "The Mini-CAPTAIN liquid argon time projection chamber." Nucl. Instrum. Methods A, 1001, 165131.
+- CAPTAIN Collaboration (2019): Bhandari, B., et al. "First measurement of the total neutron cross section on argon between 100 and 800 MeV." Phys. Rev. Lett., 123(4), 042502.
+
+## Active Manuscripts & Preprints
+- Gauge (Under Review, Magnetic Resonance in Medicine, #MRM-26-27626): Distribution-Free Conformal Uncertainty Calibration for IVIM Parameter Maps: Characterizing High-D* Conditional Coverage Limits in Single- and Multi-Echo Acquisitions (Zenodo DOI: 10.5281/zenodo.20694662).
+- pancData3 (Under Review, Radiotherapy and Oncology): Aliotta, E., Karlin, A., Tan, X., Crane, C., Reyngold, M., & Tyagi, N. Targeting and monitoring MRI-guided ablative radiotherapy for pancreatic cancer with online diffusion-weighted imaging: Towards biologically adaptive radiotherapy.
+- Compass (Active Manuscript & Software Release, v1.0.0): Rician-Aware Adaptive Fisher–Conformal Optimal Experimental Design for Quantitative IVIM Diffusion-MRI Acquisition Steering.
+- Levy (Under Review, Journal of Magnetic Resonance): Identifiability Phase Transitions, Boundary Railing, and Conformal Calibration of Fractional Diffusion Orders in Anomalous Diffusion MRI.
+- Tracer (Under Review, NMR in Biomedicine): Arterial Input Function Misspecification and Temporal Sampling Lag in Dynamic Contrast-Enhanced MRI: Separating Structural Aliasing from Fisher–CRLB Noise Variance in Tofts Inference.
+- Limbo (Under Review, Physics in Medicine & Biology, Topical Review): Trustworthy Uncertainty Quantification for Quantitative Body MRI in Biologically Adaptive Radiotherapy: From Inverse-Problem Identifiability to Clinical Decision Gates.
+- Procrustes (Under Review, SIAM/ASA Journal on Uncertainty Quantification): Procrustes Aliasing in Ill-Conditioned Nonlinear Inverse Problems: How Forward-Model Misspecification Corrupts Parametric and Conformal Uncertainty Quantification.
+- Ouroboros (Under Review, Physica D: Nonlinear Phenomena): Identifiability, Noise Fragility, and Weak-Form Mitigation of Fractional Sparse Regression in a Vascular–Stromal Reaction–Diffusion Model, with Cautions on Data-Driven Lyapunov Estimation (Zenodo DOI: 10.5281/zenodo.20637003).
+- Proteus (Under Review, NAR Genomics and Bioinformatics): Structure-first mining of the metagenomic dark proteome finds serine hydrolases but does not extend PET-hydrolase discovery beyond sequence homology (Zenodo DOI: 10.5281/zenodo.20758580).
+- Quark (Under Review, Physical Review D): Conformal Uncertainty Quantification and Label-Free Generator-Shift Monitoring for Collider Jet Tagging and Calorimetry.
+- Anneal (Working Paper): Chimera Collapse Ages: Topology-Dependent Finite-Size Scaling in Mean-Field and Ring Oscillator Systems (Zenodo DOI: 10.5281/zenodo.20564867).
+
+## Open-Source Scientific Software
+- sextantIVIM (sextant-core v1.2.0, AGPL-3.0): https://github.com/akarlin3/sextantIVIM
+- conformalIVIM (conformal-ivim v1.3.0, MIT, Zenodo 10.5281/zenodo.20694662): https://github.com/akarlin3/conformalIVIM
+- IVIMBench (ivimbench v1.6.0, MIT; levy-wall & minos-gate CLIs, 3D Slicer export): https://github.com/akarlin3/IVIMBench
+- Compass (avery-compass v1.0.0, MIT; compass-design CLI): https://github.com/akarlin3/researchProj/tree/main/Compass
+- pancData3 (MSKCC clinical DW-MRI & adaptive RT pipeline): https://github.com/akarlin3/pancData3
+- weakSINDY (weak-sindy v1.2.0, MIT, Zenodo 10.5281/zenodo.20637003): https://github.com/akarlin3/weakSINDY
+- limboAudit (limbo-audit v1.0.0, MIT; deterministic LaTeX/citation/GRIM verification CLI): https://github.com/akarlin3/limboAudit
+- proteusMine (proteus-mine v1.0.0, MIT, Zenodo 10.5281/zenodo.20758580): https://github.com/akarlin3/proteusMine
+- chimeraAnneal (chimera-anneal v1.0.0, MIT, Zenodo 10.5281/zenodo.20564867): https://github.com/akarlin3/chimeraAnneal

@@ -1,0 +1,15 @@
+diff --git a/node_modules/superstatic/lib/providers/fs.js b/node_modules/superstatic/lib/providers/fs.js
+index 414d9fc..c22feb0 100644
+--- a/node_modules/superstatic/lib/providers/fs.js
++++ b/node_modules/superstatic/lib/providers/fs.js
+@@ -30,7 +30,9 @@ async function multiStat(paths) {
+     for (const pathname of paths) {
+         try {
+             const stat = await (0, promises_1.stat)(pathname);
+-            return { pathname, ...stat };
++            const result = Object.create(stat);
++            result.pathname = pathname;
++            return result;
+         }
+         catch (e) {
+             err = e;

@@ -1,0 +1,32 @@
+name: Quality Gate
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  quality-gate:
+    name: Build, Audit & Test Suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify build output matches canonical sources
+        run: npm run build:check
+
+      - name: Run portfolio HTML, link & hygiene audit
+        run: npm run lint
+
+      - name: Run test suite
+        run: npm test

@@ -1,0 +1,19 @@
+{
+  "name": "professional-site",
+  "version": "1.0.0",
+  "description": "Academic portfolio for Avery Karlin — Medical Physics, Quantitative MRI, Inverse Problems, and Scientific Computing.",
+  "main": "worker.js",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "build:check": "node scripts/build.js --check",
+    "lint": "node scripts/siteAudit.mjs",
+    "test": "node --test tests/*.test.js",
+    "start": "superstatic public --port ${PORT:-8080} --host 0.0.0.0",
+    "postinstall": "patch-package"
+  },
+  "dependencies": {
+    "patch-package": "^8.0.1",
+    "superstatic": "^9.0.3"
+  },
+  "private": true
+}
