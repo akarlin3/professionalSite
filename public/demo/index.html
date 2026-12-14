@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IVIM UQ Explorer — Interactive Boundary-Railing, Cramér–Rao Identifiability &amp; Conformal Coverage Sandbox</title>
+  <meta name="description" content="Self-contained interactive quantitative MRI sandbox demonstrating IVIM pseudo-diffusion boundary-railing, exact 3x3 Fisher–CRLB identifiability walls, 2D (b, TE) multi-echo rescue, and finite-sample split-conformal uncertainty calibration." />
+  <meta name="author" content="Avery Karlin" />
+  <meta name="theme-color" content="#121b2d" />
+  <meta name="color-scheme" content="dark" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="IVIM UQ Explorer — Quantitative MRI Identifiability &amp; Conformal Calibration Sandbox" />
+  <meta property="og:description" content="Interactive client-side simulation of bi-exponential and 2D (b, TE) IVIM diffusion MRI boundary-railing, Fisher–CRLB, and split-conformal coverage." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <a class="skip-link" href="#ivim-explorer-app">Skip to interactive sandbox</a>
+
+  <!-- Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-block">
+        <span class="brand-kicker">Quantitative Diffusion MRI · Client-Side Monte Carlo Sandbox</span>
+        <h1 class="brand-title">IVIM UQ Explorer</h1>
+        <p class="brand-subtitle">Interactive Boundary-Railing, Cramér–Rao Identifiability, and Conformal Coverage Sandbox</p>
+      </div>
+      <nav class="topbar-links" aria-label="Portfolio and repository links">
+        <a class="nav-pill nav-pill-primary" href="../#software">← Portfolio (§ II Software)</a>
+        <a class="nav-pill" href="https://github.com/akarlin3/conformalIVIM" target="_blank" rel="noopener">conformalIVIM ↗</a>
+        <a class="nav-pill" href="https://github.com/akarlin3/IVIMBench" target="_blank" rel="noopener">IVIMBench ↗</a>
+        <a class="nav-pill" href="https://github.com/akarlin3/sextantIVIM" target="_blank" rel="noopener">sextantIVIM ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace" id="ivim-explorer-app">
+    <!-- Left Control Panel -->
+    <aside class="control-panel" aria-label="Simulation parameters and presets">
+      <details class="control-details" open>
+        <summary>
+          <span>Acquisition &amp; Ground Truth</span>
+          <span class="summary-toggle-hint">Toggle ▾</span>
+        </summary>
+        <div class="control-body">
+          <!-- Preset Scenarios -->
+          <section class="ctrl-group" aria-labelledby="heading-presets">
+            <h2 class="ctrl-heading" id="heading-presets">Preset Regimes</h2>
+            <div class="scenario-stack">
+              <button type="button" class="scenario-btn" data-scenario="healthy_liver" aria-pressed="false">
+                1 · Healthy Liver (Moderate D*)
+              </button>
+              <button type="button" class="scenario-btn" data-scenario="high_dstar_wall" aria-pressed="false">
+                2 · High-D* Wall (Single-Echo Collapse)
+              </button>
+              <button type="button" class="scenario-btn" data-scenario="multi_echo_rescue" aria-pressed="false">
+                3 · 2D Multi-Echo Rescue
+              </button>
+            </div>
+            <p class="scenario-note" id="scenario-note">
+              Custom parameter regime — adjust acquisition schedule, SNR, or diffusivity sliders to probe identifiability walls.
+            </p>
+          </section>
+
+          <!-- Acquisition Schedule -->
+          <section class="ctrl-group" aria-labelledby="heading-schedule">
+            <h2 class="ctrl-heading" id="heading-schedule">Acquisition Schedule</h2>
+            <div class="schedule-grid" role="group" aria-label="Select b-value and TE acquisition schedule">
+              <button type="button" class="seg-btn is-active" data-schedule="osipi_10b" aria-pressed="true">
+                OSIPI TF2.4 (Abdominal 10-b)
+              </button>
+              <button type="button" class="seg-btn" data-schedule="clinical_sparse_6b" aria-pressed="false">
+                Clinical Sparse (6-b)
+              </button>
+              <button type="button" class="seg-btn" data-schedule="multi_echo_2d" aria-pressed="false">
+                2D Multi-Echo (b, TE)
+              </button>
+            </div>
+            <p class="schedule-desc" id="schedule-desc">10 measurements · b = [0, 10, 20, 30, 50, 80, 100, 200, 400, 800] s/mm²</p>
+          </section>
+
+          <!-- Physics Sliders -->
+          <section class="ctrl-group" aria-labelledby="heading-sliders">
+            <h2 class="ctrl-heading" id="heading-sliders">Tissue &amp; Noise Parameters</h2>
+            <div class="slider-list">
+              <div class="slider-item">
+                <div class="slider-label-row">
+                  <label for="ctrl-snr">Baseline SNR <span class="slider-unit">(b = 0)</span></label>
+                  <output class="mono-readout" id="val-snr" for="ctrl-snr">30</output>
+                </div>
+                <input type="range" id="ctrl-snr" min="10" max="100" step="1" value="30" />
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-label-row">
+                  <label for="ctrl-d">True D <span class="slider-unit">(mm²/s)</span></label>
+                  <output class="mono-readout" id="val-d" for="ctrl-d">1.10 × 10⁻³</output>
+                </div>
+                <input type="range" id="ctrl-d" min="0.50" max="2.50" step="0.05" value="1.10" />
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-label-row">
+                  <label for="ctrl-ds">True D* <span class="slider-unit">(mm²/s)</span></label>
+                  <output class="mono-readout" id="val-ds" for="ctrl-ds">45 × 10⁻³</output>
+                </div>
+                <input type="range" id="ctrl-ds" min="5" max="100" step="1" value="45" />
+              </div>
+
+              <div class="slider-item">
+                <div class="slider-label-row">
+                  <label for="ctrl-f">True f <span class="slider-unit">(perfusion fraction)</span></label>
+                  <output class="mono-readout" id="val-f" for="ctrl-f">0.20</output>
+                </div>
+                <input type="range" id="ctrl-f" min="0.05" max="0.40" step="0.01" value="0.20" />
+              </div>
+            </div>
+          </section>
+
+          <!-- Target Coverage -->
+          <section class="ctrl-group" aria-labelledby="heading-coverage">
+            <h2 class="ctrl-heading" id="heading-coverage">Target Coverage (1 − α)</h2>
+            <div class="coverage-row" role="group" aria-label="Target nominal coverage">
+              <button type="button" class="seg-btn" data-coverage="0.80" aria-pressed="false">80%</button>
+              <button type="button" class="seg-btn is-active" data-coverage="0.90" aria-pressed="true">90%</button>
+              <button type="button" class="seg-btn" data-coverage="0.95" aria-pressed="false">95%</button>
+            </div>
+          </section>
+
+          <!-- Resample & Reproducible Seed -->
+          <section class="ctrl-group" aria-labelledby="heading-cohort">
+            <h2 class="ctrl-heading" id="heading-cohort">Monte Carlo Cohort</h2>
+            <button type="button" class="action-btn" id="btn-resample">↻ Resample Rician Cohort</button>
+            <p class="seed-readout" id="seed-readout">Mulberry32 seed #20260613 · N = 120 (60 cal / 60 test)</p>
+          </section>
+
+          <!-- Pip Quickstart Bar -->
+          <section class="ctrl-group" aria-labelledby="heading-pip">
+            <h2 class="ctrl-heading" id="heading-pip">Python Packages</h2>
+            <div class="pip-bar">
+              <code class="pip-cmd">pip install conformal-ivim ivimbench</code>
+              <button
+                type="button"
+                class="pip-copy-btn"
+                id="btn-copy-pip"
+                data-copy="pip install conformal-ivim ivimbench"
+                aria-label="Copy pip install command"
+              >Copy</button>
+            </div>
+          </section>
+        </div>
+      </details>
+    </aside>
+
+    <!-- Right 3-Panel Dashboard -->
+    <section class="dashboard" aria-label="Live IVIM identifiability and conformal coverage readouts">
+      <!-- KPI Strip -->
+      <div class="kpi-strip" role="region" aria-label="Key diagnostic metrics">
+        <div class="kpi-card status-good" id="kpi-card-rail">
+          <span class="kpi-label">D* Boundary-Railing</span>
+          <span class="kpi-value" id="kpi-rail-val">—</span>
+          <span class="kpi-sub" id="kpi-rail-sub">N = 120 bounded fits</span>
+        </div>
+
+        <div class="kpi-card status-good" id="kpi-card-crlb">
+          <span class="kpi-label">Exact CRLB(D*)</span>
+          <span class="kpi-value" id="kpi-crlb-val">—</span>
+          <span class="kpi-sub" id="kpi-crlb-sub">3×3 Fisher inverse</span>
+        </div>
+
+        <div class="kpi-card status-good" id="kpi-card-naive">
+          <span class="kpi-label">Naive Coverage</span>
+          <span class="kpi-value" id="kpi-naive-val">—</span>
+          <span class="kpi-sub" id="kpi-naive-sub">Local θ̂ ± z·√CRLB</span>
+        </div>
+
+        <div class="kpi-card status-good" id="kpi-card-conf">
+          <span class="kpi-label">Conformal Coverage</span>
+          <span class="kpi-value" id="kpi-conf-val">—</span>
+          <span class="kpi-sub" id="kpi-conf-sub">Split finite-sample q̂</span>
+        </div>
+
+        <div class="kpi-card status-good" id="kpi-card-width">
+          <span class="kpi-label">Mean Interval Width</span>
+          <span class="kpi-value" id="kpi-width-val">—</span>
+          <span class="kpi-sub" id="kpi-width-sub">Conformal vs Naive</span>
+        </div>
+      </div>
+
+      <!-- Top Row: Panel 1 (Decay Curve) + Panel 2 (Cohort D* & Railing Walls) -->
+      <div class="panels-top-row">
+        <!-- Panel 1 -->
+        <article class="panel-card" aria-labelledby="p1-title">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-num">Panel 01 · Forward Signal &amp; Rician Noise</span>
+              <h2 class="panel-title" id="p1-title">Bi-Exponential Signal Decay S(b)</h2>
+            </div>
+            <div class="panel-toolbar">
+              <button type="button" class="mini-btn" id="btn-toggle-log" aria-pressed="false">Scale: Linear S</button>
+            </div>
+          </div>
+          <div class="panel-meta-line">
+            <span id="panel1-fit-readout">Voxel #1 fit: —</span>
+            <span class="legend-inline">
+              <span><i class="swatch swatch-gold"></i>True</span>
+              <span><i class="swatch swatch-teal"></i>NLLS Fit</span>
+            </span>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="canvas-decay" role="img" aria-label="Bi-exponential IVIM signal decay plot showing true curve, Rician noisy measurements, and bounded NLLS fit"></canvas>
+          </div>
+        </article>
+
+        <!-- Panel 2 -->
+        <article class="panel-card" aria-labelledby="p2-title">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-num">Panel 02 · Sextant Diagnostic</span>
+              <h2 class="panel-title" id="p2-title">Cohort D̂* Distribution &amp; Railing Walls</h2>
+            </div>
+          </div>
+          <div class="panel-meta-line">
+            <span>Bounds: D* ∈ [3.0, 150.0] × 10⁻³ mm²/s</span>
+            <span class="legend-inline">
+              <span><i class="swatch swatch-gold"></i>Interior</span>
+              <span><i class="swatch swatch-coral"></i>Bound-Pinned</span>
+            </span>
+          </div>
+          <div class="canvas-wrap">
+            <canvas id="canvas-hist" role="img" aria-label="Histogram and dot-strip of fitted D-star across 120 realizations showing lower and upper bound-railing walls and Fisher-CRLB bar"></canvas>
+          </div>
+        </article>
+      </div>
+
+      <!-- Bottom Row: Panel 3 (Caterpillar Interval Comparison) -->
+      <article class="panel-card" aria-labelledby="p3-title">
+        <div class="panel-header">
+          <div class="panel-title-group">
+            <span class="panel-num">Panel 03 · Gauge Finite-Sample Calibration</span>
+            <h2 class="panel-title" id="p3-title">Held-Out Test Prediction Intervals: Naive Local-Linear vs. Split-Conformal</h2>
+          </div>
+        </div>
+        <div class="panel-meta-line">
+          <span>60 calibration voxels → quantile q̂ = Quantile<sub>⌈(n+1)(1−α)⌉/n</sub>(|D̂* − D*|) → evaluated on 60 independent test voxels</span>
+          <span class="legend-inline">
+            <span><i class="swatch swatch-gold"></i>Naive Hit</span>
+            <span><i class="swatch swatch-teal"></i>Conformal Hit</span>
+            <span><i class="swatch swatch-coral"></i>Interval Miss</span>
+          </span>
+        </div>
+        <div class="canvas-wrap canvas-wrap-tall">
+          <canvas id="canvas-caterpillar" role="img" aria-label="Dual-track caterpillar error-bar plot comparing Naive asymptotic CRLB intervals against Split-Conformal intervals on 60 test realizations"></canvas>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Brief Plain-English Method Note Footer -->
+  <footer class="method-footer">
+    <div class="method-card">
+      <h2 class="method-heading">Methodological Summary &amp; Primary Citations</h2>
+      <ol class="method-lines">
+        <li>
+          <strong>Boundary-Railing Diagnostic (<em>Sextant</em>):</strong> When microvascular decay <code>exp(−b·D*)</code> vanishes before the first non-zero <code>b</code>-value, bounded NLLS pins <code>D̂*</code> onto the solver walls (<code>≤ 3.05</code> or <code>≥ 149.5 × 10⁻³ mm²/s</code>), providing an assumption-free empirical flag of Fisher–CRLB non-identifiability (<a href="https://doi.org/10.1002/nbm.70467" target="_blank" rel="noopener"><em>NMR in Biomedicine</em>, doi:10.1002/nbm.70467</a>).
+        </li>
+        <li>
+          <strong>Finite-Sample Conformal Validity (<em>Gauge</em>):</strong> Plug-in asymptotic intervals <code>D̂* ± z<sub>1−α/2</sub>√CRLB(θ̂)</code> systematically under-cover under Rician noise floors and bound-pinning, whereas split-conformal calibration guarantees finite-sample <code>(1 − α)</code> marginal coverage for any base estimator (<a href="https://doi.org/10.5281/zenodo.20694662" target="_blank" rel="noopener"><em>Magnetic Resonance in Medicine</em> #MRM-26-27626 · Zenodo 10.5281/zenodo.20694662</a>).
+        </li>
+        <li>
+          <strong>2D Multi-Echo <code>(b, TE)</code> Rescue:</strong> Acquiring <code>b</code>-values across multiple echo times (<code>TE ∈ [50, 80, 110] ms</code>) separates longer-<code>T<sub>2</sub></code> microvascular blood (<code>T<sub>2,p</sub> ≈ 150 ms</code>) from shorter-<code>T<sub>2</sub></code> parenchyma (<code>T<sub>2,t</sub> ≈ 45 ms</code>), restoring curvature and contracting conformal intervals without sacrificing coverage.
+        </li>
+      </ol>
+    </div>
+  </footer>
+
+  <script src="./ivim_explorer.js"></script>
+</body>
+</html>

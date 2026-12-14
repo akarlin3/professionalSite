@@ -124,3 +124,71 @@ test('build:check and siteAudit pass with zero errors', () => {
   });
   assert.match(auditOut, /siteAudit passed/);
 });
+
+test('IVIM UQ Explorer physics, Fisher-CRLB, boundary-railing, and split-conformal engine invariants', () => {
+  const explorer = require(path.join(ROOT, 'demo/ivim_explorer.js'));
+
+  // 1. Determinism under Mulberry32 seed
+  const runA = explorer.runCohortExperiment({ ...explorer.SCENARIOS.healthy_liver, seed: 20260613 });
+  const runB = explorer.runCohortExperiment({ ...explorer.SCENARIOS.healthy_liver, seed: 20260613 });
+  assert.deepEqual(runA.cohortFitsDs, runB.cohortFitsDs, 'Monte Carlo cohort must be deterministic');
+  assert.ok(runA.elapsedMs < 100, `Expected <100ms cohort runtime, got ${runA.elapsedMs.toFixed(1)}ms`);
+
+  // 2. High-D* single-echo collapse vs. Split-Conformal finite-sample rescue
+  const wall = explorer.runCohortExperiment({ ...explorer.SCENARIOS.high_dstar_wall, seed: 20260613 });
+  assert.ok(wall.metrics.railingPct > 20, 'High-D* sparse schedule should trigger substantial boundary railing');
+  assert.ok(wall.metrics.crlbTercileRatio > 1.5, 'High-D* sparse CRLB(D*) should exceed physiological tercile width');
+  assert.ok(
+    wall.metrics.conformalCoveragePct > wall.metrics.naiveCoveragePct,
+    'Split-conformal coverage must outperform collapsing naive local-linear CRLB coverage'
+  );
+  assert.ok(wall.metrics.conformalCoveragePct >= 85.0, 'Split-conformal 90% intervals should hold nominal finite-sample coverage');
+
+  // 3. 2D Multi-Echo (b, TE) identifiability rescue
+  const rescue = explorer.runCohortExperiment({ ...explorer.SCENARIOS.multi_echo_rescue, seed: 20260613 });
+  assert.ok(rescue.metrics.railingPct < wall.metrics.railingPct, '2D multi-echo must reduce boundary railing');
+  assert.ok(rescue.metrics.crlbDs_e3 < wall.metrics.crlbDs_e3 * 0.35, '2D multi-echo must sharply contract CRLB(D*)');
+  assert.ok(
+    rescue.metrics.meanConformalWidth_e3 < wall.metrics.meanConformalWidth_e3,
+    '2D multi-echo must tighten split-conformal prediction interval width'
+  );
+
+  // 4. Both conformalIVIM and IVIMBench cards link to ./demo/
+  const demoLinks = html.match(/href="\.\/demo\/"/g) || [];
+  assert.ok(demoLinks.length >= 2, 'Expected conformalIVIM and IVIMBench cards to link to ./demo/');
+});
+
+test('Cloudflare worker.js supports domain-agnostic demo.* subdomain rewrites and /demo redirect', async () => {
+  const { pathToFileURL } = require('node:url');
+  const workerMod = await import(pathToFileURL(path.join(ROOT, 'worker.js')).href);
+  const worker = workerMod.default;
+
+  const fetchedPaths = [];
+  const mockEnv = {
+    ASSETS: {
+      async fetch(req) {
+        const u = new URL(req.url);
+        fetchedPaths.push(u.pathname);
+        return new Response('<!doctype html><title>Demo</title>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' },
+        });
+      },
+    },
+  };
+
+  // Subdomain root rewrites to /demo/
+  const subRes = await worker.fetch(new Request('https://demo.example.edu/'), mockEnv);
+  assert.equal(subRes.status, 200);
+  assert.equal(fetchedPaths.at(-1), '/demo/');
+  assert.ok(subRes.headers.get('Content-Security-Policy')?.includes("default-src 'self'"));
+
+  // Subdomain relative asset rewrites to /demo/ivim_explorer.js
+  await worker.fetch(new Request('https://demo.example.edu/ivim_explorer.js'), mockEnv);
+  assert.equal(fetchedPaths.at(-1), '/demo/ivim_explorer.js');
+
+  // Main host /demo without slash redirects to /demo/
+  const slashRes = await worker.fetch(new Request('https://example.edu/demo'), mockEnv);
+  assert.equal(slashRes.status, 301);
+  assert.equal(slashRes.headers.get('location'), 'https://example.edu/demo/');
+});

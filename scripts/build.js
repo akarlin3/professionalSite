@@ -6,7 +6,14 @@ const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT, 'public');
-const CANONICAL_FILES = ['index.html', 'favicon.svg', 'llms.txt'];
+const CANONICAL_FILES = [
+  'index.html',
+  'favicon.svg',
+  'llms.txt',
+  'demo/index.html',
+  'demo/styles.css',
+  'demo/ivim_explorer.js',
+];
 const CHECK = process.argv.includes('--check');
 
 function listFilesRecursive(dir, base = '') {

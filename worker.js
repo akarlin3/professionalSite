@@ -37,19 +37,55 @@ function withSecurityHeaders(response) {
   });
 }
 
+async function fetchAssetFollowRedirects(request, env, origin, assetPath) {
+  let targetUrl = new URL(assetPath, origin);
+  const init = {
+    method: request.method,
+    headers: request.headers,
+  };
+  let res = await env.ASSETS.fetch(new Request(targetUrl.toString(), init));
+  let hops = 0;
+  while ((res.status === 301 || res.status === 302 || res.status === 307 || res.status === 308) && hops < 4) {
+    const loc = res.headers.get("location");
+    if (!loc) break;
+    targetUrl = new URL(loc, targetUrl);
+    res = await env.ASSETS.fetch(new Request(targetUrl.toString(), init));
+    hops += 1;
+  }
+  return withSecurityHeaders(res);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    const host = url.hostname.toLowerCase();
+    const isDemoHost = host === "demo" || host.startsWith("demo.");
     const cleanPath = url.pathname.replace(/\/+$/, "") || "/";
+
+    // Subdomain rewrite: any demo.<domain> host serves ./public/demo/* at root
+    if (isDemoHost) {
+      if (cleanPath === "/favicon.svg") {
+        const favUrl = new URL("/favicon.svg", url.origin);
+        return withSecurityHeaders(await env.ASSETS.fetch(new Request(favUrl.toString(), request)));
+      }
+      if (cleanPath === "/" || cleanPath === "/index.html" || cleanPath === "/demo" || cleanPath === "/demo/index.html") {
+        return fetchAssetFollowRedirects(request, env, url.origin, "/demo/");
+      }
+      const subPath = url.pathname.startsWith("/demo/") ? url.pathname : `/demo${url.pathname}`;
+      return fetchAssetFollowRedirects(request, env, url.origin, subPath);
+    }
+
+    // Path-based canonical trailing slash for /demo -> /demo/ so relative assets resolve cleanly
+    if (url.pathname === "/demo") {
+      return Response.redirect(new URL(`/demo/${url.search}`, url.origin).toString(), 301);
+    }
 
     if (Object.prototype.hasOwnProperty.call(SECTION_ALIASES, cleanPath)) {
       return Response.redirect(new URL(SECTION_ALIASES[cleanPath], url.origin).toString(), 302);
     }
 
     if (cleanPath === "/" || cleanPath === "/index.html") {
-      const rootUrl = new URL("/", url.origin);
-      const res = await env.ASSETS.fetch(new Request(rootUrl.toString(), request));
-      return withSecurityHeaders(res);
+      return fetchAssetFollowRedirects(request, env, url.origin, "/");
     }
 
     return withSecurityHeaders(await env.ASSETS.fetch(request));
