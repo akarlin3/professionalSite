@@ -7,8 +7,8 @@ Focused academic portfolio designed for prospective PhD advisors and research co
 - **Research Focus:** Quantitative diffusion and perfusion MRI (`IVIM`, multi-echo `T2-IVIM`, anomalous diffusion, `DCE-MRI`), MR-Linac biologically adaptive radiotherapy, nonlinear inverse-problem identifiability, and distribution-free conformal uncertainty quantification.
 - **Navigation Sections (`index.html`):**
   - `§ About` — Academic biography, degrees, research focus, and core links.
-  - `I Research & Publications` — Research pillars, peer-reviewed publications (including *Sextant* in *NMR in Biomedicine*, DOI `10.1002/nbm.70467`), active manuscripts (*Gauge*, *Compass*, *Levy*, *Tracer*, *Limbo*, *Procrustes*, *pancData3*), and additional computational physics/bioinformatics research.
-  - `II Software` — Open-source quantitative MRI & radiotherapy toolkits (`sextantIVIM`, `conformalIVIM`, `IVIMBench`, `Compass`, `pancData3`), inverse-problem/verification libraries (`weakSINDY`, `limboAudit`, `proteusMine`, `chimeraAnneal`), interactive quickstart snippets, and an in-browser SHA-256 `AuditReport` verifier.
+  - `I Research & Publications` — Research pillars, peer-reviewed publications (including *Sextant* in *NMR in Biomedicine*, DOI `10.1002/nbm.70467`), active manuscripts (*Gauge*, *Compass*, *Levy*, *Tracer*, *Limbo*, *Procrustes*, *pancData3*), and additional computational physics research.
+  - `II Software` — Open-source quantitative MRI & radiotherapy toolkits (`sextantIVIM`, `conformalIVIM`, `IVIMBench`, `Compass`, `pancData3`), the live interactive **IVIM UQ Explorer** (`https://demo.averynik.org`), inverse-problem/verification libraries (`weakSINDY`, `limboAudit`), interactive quickstart snippets, and an in-browser SHA-256 `AuditReport` verifier.
   - `III CV` — Education, research & teaching appointments, technical skills, graduate coursework, and print-to-PDF CV export.
   - `IV Contact` — Academic email (`ak5232@columbia.edu`), ORCID (`0000-0003-3848-6782`), GitHub, LinkedIn, and reproducibility archive links.
 

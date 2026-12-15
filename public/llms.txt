@@ -25,11 +25,10 @@
 - Limbo (Under Review, Physics in Medicine & Biology, Topical Review): Trustworthy Uncertainty Quantification for Quantitative Body MRI in Biologically Adaptive Radiotherapy: From Inverse-Problem Identifiability to Clinical Decision Gates.
 - Procrustes (Under Review, SIAM/ASA Journal on Uncertainty Quantification): Procrustes Aliasing in Ill-Conditioned Nonlinear Inverse Problems: How Forward-Model Misspecification Corrupts Parametric and Conformal Uncertainty Quantification.
 - Ouroboros (Under Review, Physica D: Nonlinear Phenomena): Identifiability, Noise Fragility, and Weak-Form Mitigation of Fractional Sparse Regression in a Vascular–Stromal Reaction–Diffusion Model, with Cautions on Data-Driven Lyapunov Estimation (Zenodo DOI: 10.5281/zenodo.20637003).
-- Proteus (Under Review, NAR Genomics and Bioinformatics): Structure-first mining of the metagenomic dark proteome finds serine hydrolases but does not extend PET-hydrolase discovery beyond sequence homology (Zenodo DOI: 10.5281/zenodo.20758580).
 - Quark (Under Review, Physical Review D): Conformal Uncertainty Quantification and Label-Free Generator-Shift Monitoring for Collider Jet Tagging and Calorimetry.
-- Anneal (Working Paper): Chimera Collapse Ages: Topology-Dependent Finite-Size Scaling in Mean-Field and Ring Oscillator Systems (Zenodo DOI: 10.5281/zenodo.20564867).
 
 ## Open-Source Scientific Software
+- IVIM UQ Explorer (Interactive Browser Sandbox): https://demo.averynik.org
 - sextantIVIM (sextant-core v1.2.0, AGPL-3.0): https://github.com/akarlin3/sextantIVIM
 - conformalIVIM (conformal-ivim v1.3.0, MIT, Zenodo 10.5281/zenodo.20694662): https://github.com/akarlin3/conformalIVIM
 - IVIMBench (ivimbench v1.6.0, MIT; levy-wall & minos-gate CLIs, 3D Slicer export): https://github.com/akarlin3/IVIMBench
@@ -37,5 +36,3 @@
 - pancData3 (MSKCC clinical DW-MRI & adaptive RT pipeline): https://github.com/akarlin3/pancData3
 - weakSINDY (weak-sindy v1.2.0, MIT, Zenodo 10.5281/zenodo.20637003): https://github.com/akarlin3/weakSINDY
 - limboAudit (limbo-audit v1.0.0, MIT; deterministic LaTeX/citation/GRIM verification CLI): https://github.com/akarlin3/limboAudit
-- proteusMine (proteus-mine v1.0.0, MIT, Zenodo 10.5281/zenodo.20758580): https://github.com/akarlin3/proteusMine
-- chimeraAnneal (chimera-anneal v1.0.0, MIT, Zenodo 10.5281/zenodo.20564867): https://github.com/akarlin3/chimeraAnneal

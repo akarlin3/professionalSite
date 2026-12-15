@@ -1341,6 +1341,57 @@
       white-space: nowrap;
     }
 
+    .demo-showcase {
+      margin: 1.4rem 0 2.1rem;
+      padding: clamp(1.3rem, 2.6vw, 1.75rem);
+      background:
+        radial-gradient(circle at 100% 0%, rgba(212, 175, 55, 0.14) 0%, transparent 60%),
+        linear-gradient(168deg, #17233a 0%, #121b2d 68%, #0d1423 100%);
+      border: 1px solid rgba(212, 175, 55, 0.44);
+      border-left: 3px solid var(--gold);
+      border-radius: 3px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.1rem 1.8rem;
+    }
+    .demo-showcase-body {
+      flex: 1 1 340px;
+      min-width: 0;
+    }
+    .demo-showcase-kicker {
+      font-family: var(--mono);
+      font-size: 0.66rem;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: var(--gold);
+      margin: 0 0 0.35rem;
+    }
+    .demo-showcase-title {
+      font-family: var(--serif);
+      font-weight: 600;
+      font-size: clamp(1.48rem, 2.4vw, 1.85rem);
+      line-height: 1.15;
+      color: var(--ink);
+      margin: 0 0 0.4rem;
+    }
+    .demo-showcase-sub {
+      font-family: var(--sans);
+      font-size: 0.93rem;
+      line-height: 1.62;
+      color: var(--ink-2);
+      margin: 0;
+      max-width: 64ch;
+    }
+    .demo-showcase-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.65rem;
+      flex: 0 1 auto;
+    }
+
     .spine-strip {
       margin: 0 0 2rem;
       padding: 1.1rem 1.25rem;
@@ -1525,7 +1576,7 @@
     }
 
     /* ──────────────────────────────────────────────────────────────
-       Interactive 7-Package AuditReport Baseline Ledger
+       Interactive 5-Package AuditReport Baseline Ledger
        ────────────────────────────────────────────────────────────── */
     .audit-ledger-block {
       margin: 2.4rem 0 2.2rem;
@@ -2127,6 +2178,22 @@
       border-bottom-color: var(--vermilion-2);
     }
     .pubs .pub-links .sep { color: var(--ink-4); }
+    .pubs .pub-links a.pub-demo-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      padding: 0.08rem 0.5rem;
+      background: rgba(212, 175, 55, 0.10);
+      border: 1px solid rgba(212, 175, 55, 0.38);
+      border-radius: 2px;
+      color: var(--gold-pale);
+      font-weight: 500;
+    }
+    .pubs .pub-links a.pub-demo-badge:hover {
+      background: rgba(212, 175, 55, 0.20);
+      border-color: var(--gold-bright);
+      color: var(--ink);
+    }
     .pubs .pub-abstract { margin-top: 0.6rem; }
     .pubs .pub-abstract summary {
       list-style: none;
@@ -2566,7 +2633,7 @@
               <h2 class="index-title">Research &amp; Publications</h2>
               <p class="index-teaser">Peer-reviewed IVIM boundary-railing work in <em>NMR in Biomedicine</em> (DOI: <code>10.1002/nbm.70467</code>), active manuscripts (<em>Gauge</em>, <em>Compass</em>, <em>Levy</em>, <em>Tracer</em>, <em>Limbo</em>, <em>pancData3</em>), and experimental CAPTAIN physics papers.</p>
               <div class="index-foot">
-                <span class="index-meta" id="pubs-count">15 papers &amp; manuscripts</span>
+                <span class="index-meta" id="pubs-count">13 papers &amp; manuscripts</span>
                 <span class="index-enter">Enter <span class="arr" aria-hidden="true">→</span></span>
               </div>
             </a>
@@ -2577,9 +2644,9 @@
                 <span class="index-kicker">Open-Source Code</span>
               </div>
               <h2 class="index-title">Scientific Software</h2>
-              <p class="index-teaser">Quantitative MRI &amp; MR-Linac packages (<code>sextantIVIM</code>, <code>conformalIVIM</code>, <code>IVIMBench</code>, <code>Compass</code>, <code>pancData3</code>), inverse-problem toolkits (<code>weakSINDY</code>, <code>limboAudit</code>), and SHA-256 baseline verification.</p>
+              <p class="index-teaser">Quantitative MRI &amp; MR-Linac packages (<code>sextantIVIM</code>, <code>conformalIVIM</code>, <code>IVIMBench</code>, <code>Compass</code>, <code>pancData3</code>), live <code>IVIM UQ Explorer</code> sandbox, inverse-problem toolkits (<code>weakSINDY</code>, <code>limboAudit</code>), and SHA-256 verification.</p>
               <div class="index-foot">
-                <span class="index-meta" id="software-count">9 scientific repositories</span>
+                <span class="index-meta" id="software-count">7 scientific repositories</span>
                 <span class="index-enter">Enter <span class="arr" aria-hidden="true">→</span></span>
               </div>
             </a>
@@ -2611,6 +2678,25 @@
             </a>
           </div>
         </nav>
+
+        <aside class="demo-showcase reveal" aria-labelledby="about-demo-showcase-title" style="--rd: 310ms">
+          <div class="demo-showcase-body">
+            <p class="demo-showcase-kicker">Featured Interactive Sandbox · Zero-Install Client-Side Simulation</p>
+            <h2 class="demo-showcase-title" id="about-demo-showcase-title">IVIM UQ Explorer</h2>
+            <p class="demo-showcase-sub">Interactive browser sandbox for IVIM boundary-railing, Cramér–Rao identifiability walls, and distribution-free conformal prediction intervals.</p>
+          </div>
+          <div class="demo-showcase-actions">
+            <a class="cta cta-demo" href="https://demo.averynik.org" target="_blank" rel="noopener noreferrer">
+              Launch Demo
+              <span class="arr" aria-hidden="true">↗</span>
+            </a>
+            <div class="card-aux-links">
+              <a href="https://github.com/akarlin3/conformalIVIM" target="_blank" rel="noopener noreferrer">conformalIVIM ↗</a>
+              <span class="sep" aria-hidden="true">·</span>
+              <a href="https://github.com/akarlin3/IVIMBench" target="_blank" rel="noopener noreferrer">IVIMBench ↗</a>
+            </div>
+          </div>
+        </aside>
       </article>
 
       <!-- ─────────────  I. Research & Publications  ───────────── -->
@@ -2665,6 +2751,8 @@
                 <span class="journal-meta is-published">NMR in Biomedicine — published — 2026 · DOI: 10.1002/nbm.70467</span>
                 <span class="pub-links">
                   <a href="https://doi.org/10.1002/nbm.70467" target="_blank" rel="noopener">DOI: 10.1002/nbm.70467</a>
+                  <span class="sep" aria-hidden="true">·</span>
+                  <a class="pub-demo-badge" href="https://demo.averynik.org" target="_blank" rel="noopener noreferrer">Interactive Demo ↗</a>
                   <span class="sep" aria-hidden="true">·</span>
                   <a href="https://github.com/akarlin3/sextantIVIM" target="_blank" rel="noopener">sextantIVIM</a>
                   <span class="sep" aria-hidden="true">·</span>
@@ -2731,6 +2819,8 @@
                 <span class="pub-domain-tag">Medical Physics &amp; Quantitative MRI</span>
                 <span class="journal-meta">Magnetic Resonance in Medicine (Resubmission) — under review — #MRM-26-27626</span>
                 <span class="pub-links">
+                  <a class="pub-demo-badge" href="https://demo.averynik.org" target="_blank" rel="noopener noreferrer">Interactive Demo ↗</a>
+                  <span class="sep" aria-hidden="true">·</span>
                   <a href="https://github.com/akarlin3/conformalIVIM" target="_blank" rel="noopener">conformalIVIM</a>
                   <span class="sep" aria-hidden="true">·</span>
                   <a href="https://github.com/akarlin3/IVIMBench" target="_blank" rel="noopener">IVIMBench</a>
@@ -2885,8 +2975,8 @@
           </ul>
 
           <div class="pub-group-head reveal" id="pubs-other-science" data-pub-group="pubs-other-list" style="--rd: 300ms">
-            <h3 class="pub-group-title">Additional Computational Physics &amp; Structural Biology Research</h3>
-            <span class="pub-group-count">4 manuscripts · PDE discovery, HEP UQ, dynamics &amp; bioinformatics</span>
+            <h3 class="pub-group-title">Additional Computational Physics Research</h3>
+            <span class="pub-group-count">2 manuscripts · fractional PDE discovery &amp; collider UQ</span>
           </div>
 
           <ul class="pubs" id="pubs-other-list">
@@ -2916,30 +3006,6 @@
               </span>
             </li>
 
-            <li class="reveal" id="pub-dark-proteome" data-domains="other" style="--rd: 330ms">
-              <span class="marker" aria-hidden="true">§</span>
-              <span>
-                <strong>Proteus</strong> — Karlin, A. (2026). Structure-first mining of the metagenomic dark proteome finds serine hydrolases but does not extend PET-hydrolase discovery beyond sequence homology.
-                <em>NAR Genomics and Bioinformatics</em> (Oxford University Press).
-                <span class="pub-domain-tag">Structural Biology &amp; Bioinformatics</span>
-                <span class="journal-meta">NAR Genomics and Bioinformatics (Oxford University Press) — under review — 2026</span>
-                <span class="pub-links">
-                  <a href="https://github.com/akarlin3/proteusMine" target="_blank" rel="noopener">proteusMine</a>
-                  <span class="sep" aria-hidden="true">·</span>
-                  <a href="https://doi.org/10.5281/zenodo.20758580" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.20758580</a>
-                  <span class="sep" aria-hidden="true">·</span>
-                  <a href="#proj-proteus-mine">Software (§ II)</a>
-                </span>
-                <details class="pub-abstract">
-                  <summary>Abstract &amp; Keywords</summary>
-                  <div class="pub-abstract-body">
-                    <p>Screens unannotated metagenomic dark-proteome folds via 3D catalytic-triad geometry and active-site structural alignment, isolating functional serine hydrolase candidates in the sequence twilight zone while establishing rigorous TOST non-superiority boundaries showing structure-first screening does not extend PET-hydrolase discovery beyond profile-HMM sequence homology.</p>
-                    <p class="pub-keywords"><strong>Keywords:</strong> Metagenomic Dark Proteome · Protein Structure Prediction · Serine Hydrolases · Catalytic Triad Screening · TOST Null Auditing</p>
-                  </div>
-                </details>
-              </span>
-            </li>
-
             <li class="reveal" id="pub-quark" data-domains="physics other" style="--rd: 350ms">
               <span class="marker" aria-hidden="true">§</span>
               <span>
@@ -2955,30 +3021,6 @@
                   <div class="pub-abstract-body">
                     <p>Evaluates finite-sample split-conformal and Mondrian-stratified uncertainty calibration alongside label-free covariate-shift monitoring for collider jet energy regression and boosted-jet tagging when deployed across parton-shower and hadronization generator shifts (Pythia, Herwig, Sherpa) and elevated pileup environments.</p>
                     <p class="pub-keywords"><strong>Keywords:</strong> Jet Tagging · Calorimetry · Conformal Prediction · Mondrian Stratification · Covariate Shift · Monte Carlo Generator Uncertainty</p>
-                  </div>
-                </details>
-              </span>
-            </li>
-
-            <li class="reveal" id="pub-chimera-collapse" data-domains="physics other" style="--rd: 370ms">
-              <span class="marker" aria-hidden="true">§</span>
-              <span>
-                <strong>Anneal</strong> — Karlin, A. (2026). Chimera Collapse Ages: Topology-Dependent Finite-Size Scaling in Mean-Field and Ring Oscillator Systems.
-                <em>Working Paper / In Revision</em>.
-                <span class="pub-domain-tag">Nonlinear &amp; Statistical Dynamics</span>
-                <span class="journal-meta is-ready">Working Paper / In Revision — 2026</span>
-                <span class="pub-links">
-                  <a href="https://github.com/akarlin3/chimeraAnneal" target="_blank" rel="noopener">chimeraAnneal</a>
-                  <span class="sep" aria-hidden="true">·</span>
-                  <a href="https://doi.org/10.5281/zenodo.20564867" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.20564867</a>
-                  <span class="sep" aria-hidden="true">·</span>
-                  <a href="#proj-chimera-anneal">Software (§ II)</a>
-                </span>
-                <details class="pub-abstract">
-                  <summary>Abstract &amp; Keywords</summary>
-                  <div class="pub-abstract-body">
-                    <p>Runs matched pre-registered long-duration survival and hazard-scaling campaigns across two-population mean-field and nonlocally coupled ring Sakaguchi–Kuramoto oscillator systems, demonstrating that standard first-passage death criteria undercount true lifetimes via self-healing grazes and finite-size lifetime scaling diverges sharply between mean-field plateaus and near-boundary rings.</p>
-                    <p class="pub-keywords"><strong>Keywords:</strong> Chimera States · Coupled Oscillators · Sakaguchi–Kuramoto Networks · Survival &amp; Hazard Analysis · Finite-Size Scaling</p>
                   </div>
                 </details>
               </span>
@@ -3043,6 +3085,25 @@
               </a>
             </div>
           </div>
+
+          <aside class="demo-showcase reveal" id="ivim-uq-explorer" aria-labelledby="software-demo-showcase-title" style="--rd: 65ms">
+            <div class="demo-showcase-body">
+              <p class="demo-showcase-kicker">Featured Interactive Sandbox · Live Browser Simulation</p>
+              <h3 class="demo-showcase-title" id="software-demo-showcase-title">IVIM UQ Explorer</h3>
+              <p class="demo-showcase-sub">Interactive browser sandbox for IVIM boundary-railing, Cramér–Rao identifiability walls, and distribution-free conformal prediction intervals.</p>
+            </div>
+            <div class="demo-showcase-actions">
+              <a class="cta cta-demo" href="https://demo.averynik.org" target="_blank" rel="noopener noreferrer">
+                Launch Demo
+                <span class="arr" aria-hidden="true">↗</span>
+              </a>
+              <div class="card-aux-links">
+                <a href="https://github.com/akarlin3/conformalIVIM" target="_blank" rel="noopener noreferrer">conformalIVIM ↗</a>
+                <span class="sep" aria-hidden="true">·</span>
+                <a href="https://github.com/akarlin3/IVIMBench" target="_blank" rel="noopener noreferrer">IVIMBench ↗</a>
+              </div>
+            </div>
+          </aside>
 
           <!-- 1. sextantIVIM -->
           <article class="project-card reveal" id="proj-sextant-ivim" style="--rd: 70ms">
@@ -3112,6 +3173,10 @@
               <a class="cta" href="https://github.com/akarlin3/sextantIVIM" target="_blank" rel="noopener">
                 View on GitHub
                 <span class="arr" aria-hidden="true">→</span>
+              </a>
+              <a class="cta cta-demo" href="https://demo.averynik.org" target="_blank" rel="noopener noreferrer">
+                Live Demo
+                <span class="arr" aria-hidden="true">↗</span>
               </a>
               <div class="card-aux-links">
                 <a href="https://doi.org/10.5281/zenodo.20649669" target="_blank" rel="noopener">Zenodo: 10.5281/zenodo.20649669 ↗</a>
@@ -3192,9 +3257,9 @@
                 View on GitHub
                 <span class="arr" aria-hidden="true">→</span>
               </a>
-              <a class="cta cta-demo" href="./demo/">
-                Live Demo — IVIM UQ Explorer
-                <span class="arr" aria-hidden="true">→</span>
+              <a class="cta cta-demo" href="https://demo.averynik.org" target="_blank" rel="noopener noreferrer">
+                Live Demo
+                <span class="arr" aria-hidden="true">↗</span>
               </a>
               <div class="card-aux-links">
                 <a href="https://doi.org/10.5281/zenodo.20694662" target="_blank" rel="noopener">Zenodo: 10.5281/zenodo.20694662 ↗</a>
@@ -3214,7 +3279,7 @@
             <h3>IVIMBench</h3>
             <p class="tagline-sm">Canonical Suite I Delegation Bridge, Domain-Agnostic levy-wall &amp; minos-gate Entrypoints, 3D Slicer / RT-Action NIfTI Exporter, Interactive Browser Slice Viewer &amp; Closed-Loop RT Suite.</p>
             <p class="project-card-desc">
-              Answers <span class="focus-q">&ldquo;How do competing methods perform on known ground truth, anomalous transport walls, and downstream clinical decisions?&rdquo;</span> Orchestrates the canonical Suite I delegation bridge across <code>sextantIVIM</code> and <code>conformalIVIM</code> alongside <code>Lattice</code> 2D/3D DROs, <code>Datum</code> clinical schedules, <code>Caliper</code> dual-SD rulers, <code>Gnomon</code> clean-room reproduce-or-refute audits (<code>ivimbench reproduce-gnomon</code>), two domain-agnostic entrypoints bundled directly inside <code>ivimbench</code> (<code>ivimbench.transport</code> / <code>levy-wall</code> CLI and <code>ivimbench.decision</code> / <code>minos-gate</code> CLI), 3D Slicer / RT-Action NIfTI bundle export (<code>ivimbench export-slicer</code>), an interactive browser slice viewer inside standalone HTML reports (<code>ivimbench report</code>), <code>Forge</code> 1.5T MR-Linac 7 MV FFF ERE dose physics, 6-stage <code>SyntheticTwinLoop</code>, BIDS-Derivatives (<code>qMRI</code>) export, and 7-package cryptographic lock verification against <code>audit-lock.json</code>.
+              Answers <span class="focus-q">&ldquo;How do competing methods perform on known ground truth, anomalous transport walls, and downstream clinical decisions?&rdquo;</span> Orchestrates the canonical Suite I delegation bridge across <code>sextantIVIM</code> and <code>conformalIVIM</code> alongside <code>Lattice</code> 2D/3D DROs, <code>Datum</code> clinical schedules, <code>Caliper</code> dual-SD rulers, <code>Gnomon</code> clean-room reproduce-or-refute audits (<code>ivimbench reproduce-gnomon</code>), two domain-agnostic entrypoints bundled directly inside <code>ivimbench</code> (<code>ivimbench.transport</code> / <code>levy-wall</code> CLI and <code>ivimbench.decision</code> / <code>minos-gate</code> CLI), 3D Slicer / RT-Action NIfTI bundle export (<code>ivimbench export-slicer</code>), an interactive browser slice viewer inside standalone HTML reports (<code>ivimbench report</code>), <code>Forge</code> 1.5T MR-Linac 7 MV FFF ERE dose physics, 6-stage <code>SyntheticTwinLoop</code>, BIDS-Derivatives (<code>qMRI</code>) export, and cryptographic lock verification against <code>audit-lock.json</code>.
             </p>
 
             <div class="entrypoints-box" role="region" aria-label="Bundled Domain-Agnostic Entrypoints inside IVIMBench">
@@ -3285,9 +3350,9 @@
                 View on GitHub
                 <span class="arr" aria-hidden="true">→</span>
               </a>
-              <a class="cta cta-demo" href="./demo/">
-                Live Demo — IVIM UQ Explorer
-                <span class="arr" aria-hidden="true">→</span>
+              <a class="cta cta-demo" href="https://demo.averynik.org" target="_blank" rel="noopener noreferrer">
+                Live Demo
+                <span class="arr" aria-hidden="true">↗</span>
               </a>
               <div class="card-aux-links">
                 <a href="https://github.com/akarlin3/IVIMBench#readme" target="_blank" rel="noopener">Documentation ↗</a>
@@ -3450,13 +3515,13 @@
           <!-- ═══════════════ TRACK 2 — Inverse Problems, Nonlinear Dynamics & Verification Tools ═══════════════ -->
           <div class="suite-banner reveal" id="suite-identifiability-null-audit" style="--rd: 160ms">
             <div class="suite-main">
-              <p class="suite-kicker">TRACK II · CROSS-DOMAIN SCIENTIFIC COMPUTING · 2&times;2 GRID</p>
+              <p class="suite-kicker">TRACK II · CROSS-DOMAIN SCIENTIFIC COMPUTING · 2-PACKAGE SUITE</p>
               <h3 class="suite-title">Inverse Problems, Nonlinear Dynamics &amp; Reproducibility Tools</h3>
               <p class="suite-desc">
-                Extends the identifiability-wall and falsification methodology across fractional PDE and dosing control discovery (<code>weakSINDY</code>), deterministic LaTeX/citation/statistical verification (<code>limboAudit</code>), structural bioinformatics null auditing (<code>proteusMine</code>), and coupled-oscillator survival scaling (<code>chimeraAnneal</code>).
+                Extends the identifiability-wall and falsification methodology across fractional PDE and dosing control discovery (<code>weakSINDY</code>) and deterministic LaTeX/citation/statistical verification (<code>limboAudit</code>).
               </p>
             </div>
-            <span class="suite-badge">4 Open-Source Packages · --json Audit Contract</span>
+            <span class="suite-badge">2 Open-Source Packages · --json Audit Contract</span>
           </div>
 
           <div class="suite-ii-grid">
@@ -3587,178 +3652,50 @@
                 </div>
               </div>
             </article>
-
-            <!-- 8. proteusMine -->
-            <article class="project-card reveal" id="proj-proteus-mine" style="--rd: 200ms">
-              <div class="project-card-kicker">
-                <span class="role-badge">STRUCTURE-FIRST SCREENING &amp; TOST NULL-AUDIT GATE</span>
-                <span class="pkg-slug">proteus-mine v1.0.0 · MIT</span>
-                <a class="feature-url" href="https://github.com/akarlin3/proteusMine" target="_blank" rel="noopener">github.com/akarlin3/proteusMine <span class="arr" aria-hidden="true">→</span></a>
-              </div>
-              <h3>proteusMine</h3>
-              <p class="tagline-sm">Structure-First Active-Site Triad Geometry Screening &amp; TOST Statistical Non-Superiority Auditing for the Dark Proteome.</p>
-              <p class="project-card-desc">
-                Enforces SHA-256-locked positive/negative hydrolase controls, 5-stage catalytic Ser–His–Asp triad geometry, oxyanion hole backbone RMSD, and cleft-exposure screening across predicted protein folds, paired with explicit AlphaFold/ESMFold <code>pLDDT</code> confound stratification and Two One-Sided Tests (TOST) statistical non-superiority gates on dark-proteome discovery claims (<code>proteus-mine audit --json</code>).
-              </p>
-
-              <div class="install-bar" role="region" aria-label="Install and audit proteusMine via pip">
-                <span class="install-prompt" aria-hidden="true">$</span>
-                <code class="install-cmd">pip install git+https://github.com/akarlin3/proteusMine.git &amp;&amp; proteus-mine audit --json</code>
-                <a class="install-stub" href="https://github.com/akarlin3/proteusMine#readme" target="_blank" rel="noopener">PEP 621 · proteus-mine v1.0.0</a>
-                <button class="install-copy" type="button" data-copy="pip install git+https://github.com/akarlin3/proteusMine.git && proteus-mine audit --json" aria-label="Copy pip install command for proteusMine">Copy</button>
-              </div>
-
-              <div class="pillars">
-                <div class="pillar">
-                  <h4>Triad Geometry &amp; Controls</h4>
-                  <ul>
-                    <li>Catalytic Ser–His–Asp 3D geometry</li>
-                    <li>Oxyanion hole RMSD &amp; cleft exposure</li>
-                    <li>SHA-256-locked +/- hydrolase controls</li>
-                  </ul>
-                </div>
-                <div class="pillar">
-                  <h4>TOST Null-Audit &amp; JSON</h4>
-                  <ul>
-                    <li><code>pLDDT</code> &amp; sequence-identity stratification</li>
-                    <li>Two One-Sided Tests (TOST) equivalence</li>
-                    <li><code>proteus-mine audit --json</code> contract</li>
-                  </ul>
-                </div>
-              </div>
-
-              <div class="companion-note">
-                <span class="cn-label">Companion Paper</span>
-                &ldquo;Structure-first mining of the metagenomic dark proteome finds serine hydrolases&hellip;&rdquo;, <em>NAR Genomics and Bioinformatics</em> (2026) &middot; <a href="#pub-dark-proteome">Read citation in &sect; I &rarr;</a>
-              </div>
-
-              <div class="stack">
-                <span>Python 3.10–3.12 CI</span>
-                <span>v1.0.0 · MIT</span>
-                <span>Zenodo DOI: 10.5281/zenodo.20758580</span>
-                <span>AuditReport (--json)</span>
-              </div>
-
-              <div class="card-actions">
-                <a class="cta" href="https://github.com/akarlin3/proteusMine" target="_blank" rel="noopener">
-                  View on GitHub
-                  <span class="arr" aria-hidden="true">→</span>
-                </a>
-                <div class="card-aux-links">
-                  <a href="https://doi.org/10.5281/zenodo.20758580" target="_blank" rel="noopener">Zenodo: 10.5281/zenodo.20758580 ↗</a>
-                  <span class="sep" aria-hidden="true">·</span>
-                  <a href="#pub-dark-proteome">Citation (§ I) →</a>
-                </div>
-              </div>
-            </article>
-
-            <!-- 9. chimeraAnneal -->
-            <article class="project-card reveal" id="proj-chimera-anneal" style="--rd: 215ms">
-              <div class="project-card-kicker">
-                <span class="role-badge">METASTABLE SURVIVAL &amp; COLLAPSE-SCALING GATE</span>
-                <span class="pkg-slug">chimera-anneal v1.0.0 · MIT</span>
-                <a class="feature-url" href="https://github.com/akarlin3/chimeraAnneal" target="_blank" rel="noopener">github.com/akarlin3/chimeraAnneal <span class="arr" aria-hidden="true">→</span></a>
-              </div>
-              <h3>chimeraAnneal</h3>
-              <p class="tagline-sm">Coupled-Oscillator Chimera Collapse Isolation, Weibull Survival Hazard Analysis &amp; Topology-Dependent Finite-Size Scaling.</p>
-              <p class="project-card-desc">
-                Distinguishes true absorbing chimera collapse from transient self-healing graze excursions across two-population Sakaguchi–Kuramoto mean-field, nonlocally coupled ring, and reduced Ott–Antonsen oscillator substrates (<code>Optional [fast] Numba</code>), quantifying right-censored Weibull aging hazards, topology-dependent finite-size scaling exponents, and deterministic survival audits (<code>chimera-anneal audit --json</code>).
-              </p>
-
-              <div class="install-bar" role="region" aria-label="Install and audit chimeraAnneal via pip">
-                <span class="install-prompt" aria-hidden="true">$</span>
-                <code class="install-cmd">pip install "chimera-anneal[fast] @ git+https://github.com/akarlin3/chimeraAnneal.git" &amp;&amp; chimera-anneal audit --json</code>
-                <a class="install-stub" href="https://github.com/akarlin3/chimeraAnneal#readme" target="_blank" rel="noopener">PEP 621 · chimera-anneal v1.0.0</a>
-                <button class="install-copy" type="button" data-copy="pip install &quot;chimera-anneal[fast] @ git+https://github.com/akarlin3/chimeraAnneal.git&quot; && chimera-anneal audit --json" aria-label="Copy pip install command for chimeraAnneal">Copy</button>
-              </div>
-
-              <div class="pillars">
-                <div class="pillar">
-                  <h4>Oscillator Substrates</h4>
-                  <ul>
-                    <li>Sakaguchi–Kuramoto mean-field &amp; ring</li>
-                    <li>Reduced Ott–Antonsen manifolds</li>
-                    <li>Optional <code>[fast]</code> Numba kernels</li>
-                  </ul>
-                </div>
-                <div class="pillar">
-                  <h4>Hazard Scaling &amp; JSON Audit</h4>
-                  <ul>
-                    <li>Absorbing collapse vs. graze excursion filter</li>
-                    <li>Weibull aging hazard (<code>k &gt; 1</code>) fits</li>
-                    <li><code>chimera-anneal audit --json</code> contract</li>
-                  </ul>
-                </div>
-              </div>
-
-              <div class="companion-note">
-                <span class="cn-label">Companion Manuscript</span>
-                &ldquo;Chimera Collapse Ages: Topology-Dependent Finite-Size Scaling&hellip;&rdquo; (Working Paper, 2026) &middot; <a href="#pub-chimera-collapse">Read summary in &sect; I &rarr;</a>
-              </div>
-
-              <div class="stack">
-                <span>Python 3.10–3.12 CI</span>
-                <span>v1.0.0 · MIT</span>
-                <span>Zenodo DOI: 10.5281/zenodo.20564867</span>
-                <span>AuditReport (--json)</span>
-              </div>
-
-              <div class="card-actions">
-                <a class="cta" href="https://github.com/akarlin3/chimeraAnneal" target="_blank" rel="noopener">
-                  View on GitHub
-                  <span class="arr" aria-hidden="true">→</span>
-                </a>
-                <div class="card-aux-links">
-                  <a href="https://doi.org/10.5281/zenodo.20564867" target="_blank" rel="noopener">Zenodo: 10.5281/zenodo.20564867 ↗</a>
-                  <span class="sep" aria-hidden="true">·</span>
-                  <a href="#pub-chimera-collapse">Manuscript (§ I) →</a>
-                </div>
-              </div>
-            </article>
           </div>
 
           <!-- Reproducibility Archive Callout -->
           <div class="companion-note reveal" style="--rd: 220ms">
             <span class="cn-label">Public Reproducibility Archive</span>
-            All standalone study code, cached public datasets, and automated verification scripts (including <em>Sextant</em>, <em>Gauge</em>, <em>Levy</em>, <em>Limbo</em>, <em>Tracer</em>, <em>Compass</em>, <em>Ouroboros</em>, <em>Anneal</em>, <em>Procrustes</em>, <em>Proteus</em>, and <em>Quark</em>) are archived in <a href="https://github.com/akarlin3/researchProj" target="_blank" rel="noopener">github.com/akarlin3/researchProj ↗</a> (<a href="https://doi.org/10.5281/zenodo.20758581" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.20758581</a>).
+            All standalone study code, cached public datasets, and automated verification scripts (including <em>Sextant</em>, <em>Gauge</em>, <em>Levy</em>, <em>Limbo</em>, <em>Tracer</em>, <em>Compass</em>, <em>Ouroboros</em>, <em>Procrustes</em>, and <em>Quark</em>) are archived in <a href="https://github.com/akarlin3/researchProj" target="_blank" rel="noopener">github.com/akarlin3/researchProj ↗</a> (<a href="https://doi.org/10.5281/zenodo.20758581" target="_blank" rel="noopener">Zenodo DOI: 10.5281/zenodo.20758581</a>).
           </div>
 
-          <!-- 7-Package AuditReport Baseline Ledger & Cryptographic audit-lock.json -->
+          <!-- 5-Package AuditReport Baseline Ledger & Cryptographic audit-lock.json -->
           <div class="audit-ledger-block reveal" id="audit-baseline-ledger" role="region" aria-labelledby="audit-ledger-heading" style="--rd: 225ms">
             <div class="audit-ledger-head">
               <div class="audit-ledger-titles">
                 <p class="audit-ledger-kicker">CRYPTOGRAPHIC PROVENANCE · AUDITATTESTATION &amp; AUDIT-LOCK.JSON</p>
-                <h3 class="audit-ledger-title" id="audit-ledger-heading">7-Package <code>AuditReport</code> Baseline Ledger</h3>
+                <h3 class="audit-ledger-title" id="audit-ledger-heading">5-Package <code>AuditReport</code> Baseline Ledger</h3>
                 <p class="audit-ledger-sub">
-                  Each core package emits a deterministic, seed-locked (<code>seed=42</code>) <code>AuditReport</code> JSON payload sealed with a cryptographic <code>report_sha256</code> digest in <code>audit-lock.json</code>. Select a package to inspect its attested report or recompute and verify all seven SHA-256 seals directly in-browser.
+                  Each core package emits a deterministic, seed-locked (<code>seed=42</code>) <code>AuditReport</code> JSON payload sealed with a cryptographic <code>report_sha256</code> digest in <code>audit-lock.json</code>. Select a package to inspect its attested report or recompute and verify all five SHA-256 seals directly in-browser.
                 </p>
               </div>
-              <span class="suite-badge">7/7 PASS · SHA-256 Attested</span>
+              <span class="suite-badge">5/5 PASS · SHA-256 Attested</span>
             </div>
 
             <div class="audit-lock-strip">
               <div class="audit-lock-badges">
                 <span class="lock-seal-badge" id="auditLockSealBadge">
                   <span class="seal-dot" aria-hidden="true"></span>
-                  <span>audit-lock.json · 7/7 ATTESTED</span>
+                  <span>audit-lock.json · 5/5 ATTESTED</span>
                 </span>
                 <span class="lock-hash-badge" title="Master SHA-256 digest of audit-lock.json">
-                  <b>lock_sha256:</b> <code id="masterLockDigest">f76e0760…e848f16c</code>
+                  <b>lock_sha256:</b> <code id="masterLockDigest">7fc16f69…452a19df</code>
                 </span>
               </div>
 
               <div class="audit-lock-controls">
                 <div class="audit-filter-group" role="group" aria-label="Filter AuditReport ledger by suite">
-                  <button type="button" class="audit-filter-btn" data-suite-filter="all" aria-pressed="true">All (7)</button>
+                  <button type="button" class="audit-filter-btn" data-suite-filter="all" aria-pressed="true">All (5)</button>
                   <button type="button" class="audit-filter-btn" data-suite-filter="suite1" aria-pressed="false">Suite I (3)</button>
-                  <button type="button" class="audit-filter-btn" data-suite-filter="suite2" aria-pressed="false">Suite II (4)</button>
+                  <button type="button" class="audit-filter-btn" data-suite-filter="suite2" aria-pressed="false">Suite II (2)</button>
                 </div>
                 <button type="button" class="audit-verify-btn" id="verifyAuditLockBtn">Verify audit-lock.json</button>
               </div>
             </div>
 
             <div class="audit-ledger-grid">
-              <div class="audit-rows" role="listbox" aria-label="7-Package AuditReport Baseline Entries">
+              <div class="audit-rows" role="listbox" aria-label="5-Package AuditReport Baseline Entries">
                 <button type="button" class="audit-row" role="option" id="audit-row-sextant" data-pkg-key="sextant-ivim" data-suite="suite1" aria-selected="true">
                   <div class="audit-row-top">
                     <span class="audit-row-pkg">sextant-ivim <span class="audit-row-ver">v1.2.0</span> <span class="audit-row-suite">· Suite I · Stage 1</span></span>
@@ -3803,31 +3740,9 @@
                   <span class="audit-row-verdict">IDENTIFIABLE_SUPPORT_RECOVERED · Sparse F1=1.000 · |&alpha;&#770; &minus; &alpha;*|=0.0062 · min p_inc=0.958</span>
                 </button>
 
-                <button type="button" class="audit-row" role="option" id="audit-row-chimera" data-pkg-key="chimera-anneal" data-suite="suite2" aria-selected="false">
-                  <div class="audit-row-top">
-                    <span class="audit-row-pkg">chimera-anneal <span class="audit-row-ver">v1.0.0</span> <span class="audit-row-suite">· Suite II · Domain 2</span></span>
-                    <span class="audit-row-badges">
-                      <span class="audit-status-pill">PASS</span>
-                      <span class="audit-sha-pill" data-sha-badge="chimera-anneal">report_sha256: 84ae9906…3d9a0</span>
-                    </span>
-                  </div>
-                  <span class="audit-row-verdict">ABSORBING_HAZARD_VERIFIED · Graze gate separated · Weibull k(MF)=1.84 · k(Ring)=1.67 · &gamma;=+0.412</span>
-                </button>
-
-                <button type="button" class="audit-row" role="option" id="audit-row-proteus" data-pkg-key="proteus-mine" data-suite="suite2" aria-selected="false">
-                  <div class="audit-row-top">
-                    <span class="audit-row-pkg">proteus-mine <span class="audit-row-ver">v1.0.0</span> <span class="audit-row-suite">· Suite II · Domain 3</span></span>
-                    <span class="audit-row-badges">
-                      <span class="audit-status-pill">PASS</span>
-                      <span class="audit-sha-pill" data-sha-badge="proteus-mine">report_sha256: 1edd45f9…cc3c1</span>
-                    </span>
-                  </div>
-                  <span class="audit-row-verdict">TOST_NON_SUPERIORITY_CONFIRMED · SHA-256 controls valid · recall=0.95 · dark-tail TOST p=4.12e-4</span>
-                </button>
-
                 <button type="button" class="audit-row" role="option" id="audit-row-limbo" data-pkg-key="limbo-audit" data-suite="suite2" aria-selected="false">
                   <div class="audit-row-top">
-                    <span class="audit-row-pkg">limbo-audit <span class="audit-row-ver">v1.0.0</span> <span class="audit-row-suite">· Suite II · Domain 4</span></span>
+                    <span class="audit-row-pkg">limbo-audit <span class="audit-row-ver">v1.0.0</span> <span class="audit-row-suite">· Suite II · Domain 2</span></span>
                     <span class="audit-row-badges">
                       <span class="audit-status-pill">PASS</span>
                       <span class="audit-sha-pill" data-sha-badge="limbo-audit">report_sha256: 981fef62…e3d12f</span>
@@ -3868,8 +3783,6 @@
                   <span class="qs-group-label">Dynamics &amp; Audit</span>
                   <button type="button" class="qs-tab" role="tab" id="qs-tab-weaksindy" aria-selected="false" data-qs-target="qs-panel-weaksindy">weakSINDY v1.2</button>
                   <button type="button" class="qs-tab" role="tab" id="qs-tab-limbo" aria-selected="false" data-qs-target="qs-panel-limbo">limboAudit v1.0</button>
-                  <button type="button" class="qs-tab" role="tab" id="qs-tab-proteus" aria-selected="false" data-qs-target="qs-panel-proteus">proteusMine v1.0</button>
-                  <button type="button" class="qs-tab" role="tab" id="qs-tab-chimera" aria-selected="false" data-qs-target="qs-panel-chimera">chimeraAnneal v1.0</button>
                 </div>
               </div>
               <button type="button" class="qs-copy-btn" id="qs-copy-btn" aria-label="Copy active quickstart snippet">Copy Snippet</button>
@@ -3934,26 +3847,6 @@ ens = EnsembleWeakSINDy(n_models=50, optimize_order=True).fit(u_obs, dt=dt, dx=(
 <span class="c-cmd">limbo-audit check-citations --dir . --online &amp;&amp; limbo-audit check-numbers --dir .</span>
 <span class="c-cmd">limbo-audit check-stats --dir . &amp;&amp; limbo-audit check-release --dir .</span>
 <span class="c-cmd">limbo-audit check-all --dir . --json &amp;&amp; limbo-audit audit --json</span></code></pre>
-            </div>
-
-            <div class="qs-panel" role="tabpanel" id="qs-panel-proteus" aria-labelledby="qs-tab-proteus" hidden>
-              <pre class="qs-pre" role="region" aria-label="proteusMine quickstart commands" tabindex="0"><code><span class="c-cmt"># proteusMine (v1.0.0 · PEP 621 / py.typed · MIT · Catalytic Triad Geometry &amp; TOST Null-Audit Gate)</span>
-<span class="c-cmd">pip install git+https://github.com/akarlin3/proteusMine.git</span>
-<span class="c-cmd">proteus-mine audit --json</span>
-
-<span class="c-kw">import</span> proteus_mine <span class="c-kw">as</span> pm
-hits = pm.screen_active_site_triad(structures_dir="./dark_proteome_pdbs/", min_plddt=70.0)
-audit = pm.tost_non_superiority_audit(hits, controls="sha256_locked_hydrolases", delta=0.05)</code></pre>
-            </div>
-
-            <div class="qs-panel" role="tabpanel" id="qs-panel-chimera" aria-labelledby="qs-tab-chimera" hidden>
-              <pre class="qs-pre" role="region" aria-label="chimeraAnneal quickstart commands" tabindex="0"><code><span class="c-cmt"># chimeraAnneal (v1.0.0 · PEP 621 / py.typed · MIT · Collapse-Scaling &amp; Weibull Hazard Gate)</span>
-<span class="c-cmd">pip install "chimera-anneal[fast] @ git+https://github.com/akarlin3/chimeraAnneal.git"</span>
-<span class="c-cmd">chimera-anneal audit --json</span>
-
-<span class="c-kw">import</span> chimera_anneal <span class="c-kw">as</span> ca
-campaign = ca.run_survival_campaign(substrate="ring", n_oscillators=128, n_trials=200, seed=42)
-hazard = ca.fit_weibull_hazard(campaign.absorbing_lifetimes, censored=campaign.censored_mask)</code></pre>
             </div>
           </div>
         </section>
@@ -4026,7 +3919,7 @@ hazard = ca.fit_weibull_hazard(campaign.absorbing_lifetimes, censored=campaign.c
               <ul>
                 <li>Solo author of a peer-reviewed publication in <em>NMR in Biomedicine</em> (Wiley, DOI: <code>10.1002/nbm.70467</code>) establishing boundary-railing as an assumption-free pseudo-diffusion identifiability diagnostic across human abdominal cohorts.</li>
                 <li>First author across active manuscripts under review in quantitative MRI and inverse problems (<em>Magnetic Resonance in Medicine</em> resubmission <code>#MRM-26-27626</code>, <em>Journal of Magnetic Resonance</em>, <em>NMR in Biomedicine</em>, <em>Physics in Medicine &amp; Biology</em>, <em>SIAM/ASA Journal on Uncertainty Quantification</em>, <em>Physica D</em>, and <em>Physical Review D</em>).</li>
-                <li>Authored open-source Python toolkits with Zenodo DOIs and automated CI verification (<code>sextantIVIM</code>, <code>conformalIVIM</code>, <code>IVIMBench</code>, <code>Compass</code>, <code>weakSINDY</code>, <code>proteusMine</code>, <code>chimeraAnneal</code>, <code>limboAudit</code>).</li>
+                <li>Authored open-source Python toolkits with Zenodo DOIs and automated CI verification (<code>sextantIVIM</code>, <code>conformalIVIM</code>, <code>IVIMBench</code>, <code>Compass</code>, <code>weakSINDY</code>, <code>limboAudit</code>).</li>
               </ul>
             </div>
           </div>
@@ -4502,7 +4395,7 @@ hazard = ca.fit_weibull_hazard(campaign.absorbing_lifetimes, censored=campaign.c
     })();
 
     // ─────────────────────────────────────────────
-    //  Interactive 7-Package AuditReport Baseline Ledger & SHA-256 Verifier
+    //  Interactive 5-Package AuditReport Baseline Ledger & SHA-256 Verifier
     // ─────────────────────────────────────────────
     (function wireAuditLedger() {
       const ledgerEl = document.getElementById('audit-baseline-ledger');
@@ -4574,14 +4467,12 @@ hazard = ca.fit_weibull_hazard(campaign.absorbing_lifetimes, censored=campaign.c
         return sha256Fallback(str);
       }
 
-      const EXPECTED_MASTER_LOCK = 'f76e0760b5e37335c539721567008e69a55699eaf2ae9106936e0fc2e848f16c';
+      const EXPECTED_MASTER_LOCK = '7fc16f69195a33233de96370e8cf27575b9072b606cf6184753d365c452a19df';
       const EXPECTED_SHAS = {
         'sextant-ivim': '5cf597b77f92f20feea4eaaa17c98671e84f4eeecb31c76fc8c98b93bf48ad27',
         'conformal-ivim': '5197ea493b9b096fae178d24454de8fecdd16bd3675b8cee1fbd757c17a06a7d',
         'ivimbench': '5856d9b392330ffbf061d02649d4da99c772cf536ad34051065327aba61f9239',
         'weak-sindy': 'cd51451fdff9ed596ae86671934a0220d150ee493c318a0d009048b977cc430f',
-        'chimera-anneal': '84ae9906f0ef671bbeeb77ae5b1149c7f3d8d2fa6b463e39557e4b602343d9a0',
-        'proteus-mine': '1edd45f9a51dd582aae3f003bf53dbeecef76db4d0456f897bc48466656cc3c1',
         'limbo-audit': '981fef62cb1317cba013c4ef939e092e8cf36b582518957440ecd70697e3d12f'
       };
 
@@ -4678,50 +4569,6 @@ hazard = ca.fit_weibull_hazard(campaign.absorbing_lifetimes, censored=campaign.c
             min_support_f1: 0.9,
             max_order_abs_error: 0.08,
             min_active_inclusion_prob: 0.75
-          },
-          seed: 42
-        },
-        {
-          package: 'chimera-anneal',
-          version: '1.0.0',
-          suite: 'Suite II: Scientific Identifiability & Null-Audit Suite',
-          stage_role: 'Suite II: Absorbing Collapse vs. Transient Graze Separation & Finite-Size Hazard Gate',
-          status: 'PASS',
-          verdict: 'ABSORBING_HAZARD_VERIFIED: Hysteresis gate separates transient grazes, Weibull k(MF)=1.84, k(Ring)=1.67, gamma=+0.412.',
-          metrics: {
-            oa_bifurcation_ordered: true,
-            graze_gate_separated: true,
-            n_transient_grazes_filtered: 2,
-            weibull_shape_k_mean_field: 1.842,
-            weibull_shape_k_ring: 1.671,
-            mean_field_power_law_gamma: 0.412
-          },
-          thresholds: {
-            min_weibull_shape_k: 1.15,
-            min_transient_grazes_filtered: 2,
-            sync_threshold: 0.85
-          },
-          seed: 42
-        },
-        {
-          package: 'proteus-mine',
-          version: '1.0.0',
-          suite: 'Suite II: Scientific Identifiability & Null-Audit Suite',
-          stage_role: 'Suite II: Catalytic Triad Geometry Screening, pLDDT Stratification & TOST Non-Superiority Gate',
-          status: 'PASS',
-          verdict: 'TOST_NON_SUPERIORITY_CONFIRMED: SHA-256 controls locked, positive recall=0.95, dark-tail TOST non-superiority p=4.12e-4.',
-          metrics: {
-            controls_sha256_valid: true,
-            positive_control_cleft_rate: 0.95,
-            negative_control_cleft_rate: 0.05,
-            inactivated_trap_s4_passes: 0,
-            tost_dark_tail_p_non_superiority: 0.000412,
-            min_powered_sample_size_80pct: 148
-          },
-          thresholds: {
-            tost_margin_delta: 0.05,
-            tost_alpha: 0.05,
-            pinned_composite_threshold: 0.62
           },
           seed: 42
         },
@@ -4862,11 +4709,11 @@ hazard = ca.fit_weibull_hazard(campaign.absorbing_lifetimes, censored=campaign.c
           allMatch = allMatch && (masterDigest === EXPECTED_MASTER_LOCK);
           if (allMatch) {
             verifyBtn.classList.add('is-verified');
-            verifyBtn.textContent = '7/7 Seals Verified ✓';
+            verifyBtn.textContent = '5/5 Seals Verified ✓';
             if (verifyStatus) {
               verifyStatus.hidden = false;
               verifyStatus.textContent =
-                '[PASS] audit-lock.json verified → 7/7 report_sha256 digests matched (lock_sha256=' +
+                '[PASS] audit-lock.json verified → 5/5 report_sha256 digests matched (lock_sha256=' +
                 masterDigest + ').';
             }
           }

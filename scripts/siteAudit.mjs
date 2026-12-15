@@ -36,9 +36,13 @@ const FORBIDDEN_TOKENS = [
   'stripe.com',
   'site-lock',
   'site-studio',
-  "watchman's rest",
+  'watchman\'s rest',
   'isaac conjecture',
   'averyloop',
+  'proteusmine',
+  'proteus-mine',
+  'chimeraanneal',
+  'chimera-anneal',
 ];
 
 const ROUTE_ALIASES = new Set([
@@ -221,7 +225,11 @@ export function runAudit() {
   const files = listAuditFiles(ROOT);
   for (const { rel, abs } of files) {
     filesScanned += 1;
-    const content = fs.readFileSync(abs, 'utf8').toLowerCase();
+    const content = fs
+      .readFileSync(abs, 'utf8')
+      .toLowerCase()
+      .replaceAll('https://demo.averynik.org', '')
+      .replaceAll('demo.averynik.org', '');
     for (const tok of FORBIDDEN_TOKENS) {
       if (content.includes(tok)) {
         errors.push(`${rel}: forbidden token "${tok}" found`);

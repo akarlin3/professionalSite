@@ -64,7 +64,7 @@ test('Required academic credentials, publications, software, and links are prese
   }
 });
 
-test('7-package AuditReport baseline ledger matches SHA-256 checksums and master lock', () => {
+test('5-package AuditReport baseline ledger matches SHA-256 checksums and master lock', () => {
   const reportsMatch = html.match(/const BASELINE_REPORTS = (\[[\s\S]*?\n\s{6}\]);/);
   const shasMatch = html.match(/const EXPECTED_SHAS = (\{[\s\S]*?\n\s{6}\});/);
   const lockMatch = html.match(/const EXPECTED_MASTER_LOCK = '([a-f0-9]{64})';/);
@@ -87,7 +87,7 @@ test('7-package AuditReport baseline ledger matches SHA-256 checksums and master
     return crypto.createHash('sha256').update(str, 'utf8').digest('hex');
   }
 
-  assert.equal(reports.length, 7);
+  assert.equal(reports.length, 5);
   const lockEntries = [];
   for (const r of reports) {
     const digest = sha256(canonicalize(r));
@@ -153,9 +153,20 @@ test('IVIM UQ Explorer physics, Fisher-CRLB, boundary-railing, and split-conform
     '2D multi-echo must tighten split-conformal prediction interval width'
   );
 
-  // 4. Both conformalIVIM and IVIMBench cards link to ./demo/
-  const demoLinks = html.match(/href="\.\/demo\/"/g) || [];
-  assert.ok(demoLinks.length >= 2, 'Expected conformalIVIM and IVIMBench cards to link to ./demo/');
+  // 4. Live IVIM UQ Explorer links (https://demo.averynik.org) open safely in a new tab
+  const demoAnchors = html.match(/<a\b[^>]*href="https:\/\/demo\.averynik\.org"[^>]*>/g) || [];
+  assert.ok(demoAnchors.length >= 7, `Expected >= 7 live demo.averynik.org links, found ${demoAnchors.length}`);
+  for (const tag of demoAnchors) {
+    assert.match(tag, /\btarget="_blank"/, `Missing target="_blank" on ${tag}`);
+    assert.match(tag, /\brel="noopener noreferrer"/, `Missing rel="noopener noreferrer" on ${tag}`);
+  }
+
+  // 5. Proteus and Anneal are completely removed from index.html and llms.txt
+  const llmsTxt = fs.readFileSync(path.join(ROOT, 'llms.txt'), 'utf8');
+  for (const removed of ['proteus', 'chimeraanneal', 'chimera-anneal', 'anneal']) {
+    assert.equal(html.toLowerCase().includes(removed), false, `index.html must not contain "${removed}"`);
+    assert.equal(llmsTxt.toLowerCase().includes(removed), false, `llms.txt must not contain "${removed}"`);
+  }
 });
 
 test('Cloudflare worker.js supports domain-agnostic demo.* subdomain rewrites and /demo redirect', async () => {
