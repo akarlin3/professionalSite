@@ -64,9 +64,9 @@ export default {
 
     // Subdomain rewrite: any demo.<domain> host serves ./public/demo/* at root
     if (isDemoHost) {
-      if (cleanPath === "/favicon.svg") {
-        const favUrl = new URL("/favicon.svg", url.origin);
-        return withSecurityHeaders(await env.ASSETS.fetch(new Request(favUrl.toString(), request)));
+      if (cleanPath === "/favicon.svg" || cleanPath === "/llms.txt") {
+        const rootAssetUrl = new URL(cleanPath, url.origin);
+        return withSecurityHeaders(await env.ASSETS.fetch(new Request(rootAssetUrl.toString(), request)));
       }
       if (cleanPath === "/" || cleanPath === "/index.html" || cleanPath === "/demo" || cleanPath === "/demo/index.html") {
         return fetchAssetFollowRedirects(request, env, url.origin, "/demo/");

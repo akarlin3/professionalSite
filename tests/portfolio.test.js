@@ -187,6 +187,37 @@ test('Cloudflare worker.js supports domain-agnostic demo.* subdomain rewrites an
   await worker.fetch(new Request('https://demo.example.edu/ivim_explorer.js'), mockEnv);
   assert.equal(fetchedPaths.at(-1), '/demo/ivim_explorer.js');
 
+  // Explicit demo.averynik.org subdomain routing checks
+  const demoRootRes = await worker.fetch(new Request('https://demo.averynik.org/'), mockEnv);
+  assert.equal(demoRootRes.status, 200);
+  assert.equal(fetchedPaths.at(-1), '/demo/');
+  assert.ok(demoRootRes.headers.get('Content-Security-Policy')?.includes("default-src 'self'"));
+
+  const demoCssRes = await worker.fetch(new Request('https://demo.averynik.org/styles.css'), mockEnv);
+  assert.equal(demoCssRes.status, 200);
+  assert.equal(fetchedPaths.at(-1), '/demo/styles.css');
+
+  const demoJsRes = await worker.fetch(new Request('https://demo.averynik.org/ivim_explorer.js'), mockEnv);
+  assert.equal(demoJsRes.status, 200);
+  assert.equal(fetchedPaths.at(-1), '/demo/ivim_explorer.js');
+
+  const demoFavRes = await worker.fetch(new Request('https://demo.averynik.org/favicon.svg'), mockEnv);
+  assert.equal(demoFavRes.status, 200);
+  assert.equal(fetchedPaths.at(-1), '/favicon.svg');
+
+  const demoLlmsRes = await worker.fetch(new Request('https://demo.averynik.org/llms.txt'), mockEnv);
+  assert.equal(demoLlmsRes.status, 200);
+  assert.equal(fetchedPaths.at(-1), '/llms.txt');
+
+  // Main portfolio host remains unaffected (zero regression)
+  const mainRootRes = await worker.fetch(new Request('https://averynik.org/'), mockEnv);
+  assert.equal(mainRootRes.status, 200);
+  assert.equal(fetchedPaths.at(-1), '/');
+
+  const mainSlashRes = await worker.fetch(new Request('https://averynik.org/demo'), mockEnv);
+  assert.equal(mainSlashRes.status, 301);
+  assert.equal(mainSlashRes.headers.get('location'), 'https://averynik.org/demo/');
+
   // Main host /demo without slash redirects to /demo/
   const slashRes = await worker.fetch(new Request('https://example.edu/demo'), mockEnv);
   assert.equal(slashRes.status, 301);
