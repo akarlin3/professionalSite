@@ -1,7 +1,7 @@
 {
-  "name": "IVIM UQ Explorer",
-  "short_name": "IVIM UQ",
-  "description": "Interactive quantitative MRI physics, conformal uncertainty, and active acquisition workbench.",
+  "name": "qMRI UQ Explorer",
+  "short_name": "qMRI UQ",
+  "description": "Interactive quantitative MRI physics, identifiability diagnostics, and split-conformal uncertainty workbench across IVIM Diffusion, DCE-MRI, Anomalous dMRI, and CPMG T2.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

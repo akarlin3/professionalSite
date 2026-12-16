@@ -2297,7 +2297,7 @@
   // --------------------------------------------------------------------------
   const FORMULAS = Object.freeze({
     railing: {
-      title: 'Boundary-Railing Diagnostic (Sextant)',
+      title: 'Boundary-Railing Diagnostic',
       eq: 'D̂* ≤ 3.05 or D̂* ≥ 149.5 (×10⁻³ mm²/s)',
       desc: 'When microvascular signal exp(−b·D*) vanishes before the first sampled b-value, bounded NLLS pins D̂* onto solver walls, empirically flagging non-identifiability.',
     },
@@ -2312,7 +2312,7 @@
       desc: 'Assumes local Gaussianity and interior convergence; severely under-covers under bound-pinning, Rician floors, or misspecification.',
     },
     conformal: {
-      title: 'Split-Conformal Finite-Sample Guarantee (Gauge)',
+      title: 'Split-Conformal Finite-Sample Guarantee',
       eq: 'q̂ = Quantile_{⌈(n+1)(1−α)⌉/n}(s₁,…,sₙ)',
       desc: 'Calibrated on n = 60 exchangeable realizations, guaranteeing 1 − α ≤ P(θ ∈ [L, U]) ≤ 1 − α + 1/(n+1) for any base estimator.',
     },
@@ -2507,6 +2507,11 @@
   function initExplorerApp() {
     const rootEl = document.getElementById('ivim-explorer-app');
     if (!rootEl) return;
+
+    if (typeof window !== 'undefined' && window.location) {
+      const modParam = new URLSearchParams(window.location.search).get('mod');
+      window.__QMRI_ACTIVE_MOD__ = ['ivim', 'dce', 'anomalous', 'cpmg'].includes(modParam) ? modParam : 'ivim';
+    }
 
     // Point back-link cleanly to parent domain when served on demo.<domain>
     if (typeof window !== 'undefined' && window.location && /^demo\./i.test(window.location.hostname)) {
@@ -3100,6 +3105,7 @@
     // ------------------------------------------------------------------------
     function buildSearchParams() {
       const p = new URLSearchParams();
+      p.set('mod', 'ivim');
       p.set('tab', state.activeTab);
       p.set('sched', state.scheduleId);
       if (state.scheduleId === 'custom') {
@@ -3137,6 +3143,7 @@
 
     function syncUrlQuery() {
       if (typeof window === 'undefined' || !window.history || !window.history.replaceState) return;
+      if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
       const nextUrl = `${window.location.pathname}?${buildSearchParams().toString()}`;
       window.history.replaceState(null, '', nextUrl);
     }
@@ -3150,6 +3157,9 @@
         const isLight = state.theme === 'light';
         els.themeBtn.setAttribute('aria-pressed', isLight ? 'true' : 'false');
         els.themeBtn.textContent = isLight ? '☾ Dark Luxury' : '☀ Slide Light';
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('qmri:themechange', { detail: { theme: state.theme } }));
       }
       renderActiveTabCanvases();
       syncUrlQuery();
@@ -5072,6 +5082,7 @@
 
     if (els.copyLinkBtn) {
       els.copyLinkBtn.addEventListener('click', () => {
+        if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
         syncUrlQuery();
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(window.location.href).catch(() => {});
@@ -5092,6 +5103,7 @@
 
     if (els.exportCsvBtn) {
       els.exportCsvBtn.addEventListener('click', () => {
+        if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
         if (!state.lastResult) return;
         const exp = state.lastResult;
         const meta = PARAM_META[state.activeParam];
@@ -5128,6 +5140,7 @@
 
     if (els.exportJsonBtn) {
       els.exportJsonBtn.addEventListener('click', () => {
+        if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
         if (!state.lastResult) return;
         const exp = state.lastResult;
         const payload = {
@@ -5395,13 +5408,17 @@
 
     // Printable Protocol QA Report Dialog & BeforePrint Hook
     if (els.qaReportBtn) {
-      els.qaReportBtn.addEventListener('click', openQADialog);
+      els.qaReportBtn.addEventListener('click', () => {
+        if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
+        openQADialog();
+      });
     }
     if (els.btnCloseQa && els.qaDialog) {
       els.btnCloseQa.addEventListener('click', () => els.qaDialog.close());
     }
     if (els.btnPrintQa) {
       els.btnPrintQa.addEventListener('click', () => {
+        if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
         populateQASheet();
         window.print();
       });
@@ -5414,7 +5431,10 @@
       });
     }
     if (typeof window !== 'undefined') {
-      window.addEventListener('beforeprint', populateQASheet);
+      window.addEventListener('beforeprint', () => {
+        if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
+        populateQASheet();
+      });
     }
 
     // Per-panel 2x DPR PNG buttons
@@ -5587,8 +5607,9 @@
       });
     }
 
-    // ── v5 OSIPI-Aligned Methods Modal & Accessible Copy Live Region ──────
+    // ── Manuscript Methods Modal & Accessible Copy Live Region ──────
     function openMethodsModal() {
+      if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
       if (els.methodsParagraphText) {
         els.methodsParagraphText.textContent = buildOSIPIMethodsParagraph(
           state,
@@ -5633,8 +5654,18 @@
     let resizeRaf = 0;
     window.addEventListener('resize', () => {
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
-      resizeRaf = requestAnimationFrame(renderActiveTabCanvases);
+      resizeRaf = requestAnimationFrame(() => {
+        if (window.__QMRI_ACTIVE_MOD__ && window.__QMRI_ACTIVE_MOD__ !== 'ivim') return;
+        renderActiveTabCanvases();
+      });
     });
+
+    if (typeof window !== 'undefined') {
+      window.__IVIM_ACTIVATE__ = function () {
+        syncUrlQuery();
+        applyTheme(state.theme);
+      };
+    }
 
     // Boot Web Worker, PWA Service Worker & initial state
     initWorker();

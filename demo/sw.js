@@ -1,8 +1,8 @@
 /* ============================================================================
- * IVIM UQ Explorer v5 — Offline Cache-First Service Worker
+ * qMRI UQ Explorer v6 — Offline Cache-First Service Worker
  * Zero external CDN calls · Pre-caches static workbench assets
  * ============================================================================ */
-const CACHE_NAME = 'ivim-uq-v5';
+const CACHE_NAME = 'qmri-uq-v6-1';
 const ASSETS = [
   './',
   './index.html',
@@ -10,7 +10,9 @@ const ASSETS = [
   './nifti_parser.js',
   './qr_svg.js',
   './ivim_worker.js',
+  './qmri_worker.js',
   './ivim_explorer.js',
+  './qmri_suite.js',
   './manifest.json',
   './icon.svg',
 ];
@@ -52,23 +54,24 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/sw.js')) return;
 
+  // Network-first with offline cache fallback: fresh updates online, full offline capability when disconnected
   event.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((cached) => {
-      if (cached) return cached;
-      return fetch(req)
-        .then((resp) => {
-          if (resp && resp.status === 200 && resp.type === 'basic') {
-            const copy = resp.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
-          }
-          return resp;
-        })
-        .catch(() => {
+    fetch(req)
+      .then((resp) => {
+        if (resp && resp.status === 200 && resp.type === 'basic') {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return resp;
+      })
+      .catch(() =>
+        caches.match(req, { ignoreSearch: true }).then((cached) => {
+          if (cached) return cached;
           if (req.mode === 'navigate') {
             return caches.match('./index.html');
           }
           return new Response('', { status: 503, statusText: 'Offline' });
-        });
-    })
+        })
+      )
   );
 });
