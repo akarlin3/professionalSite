@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IVIM UQ Explorer v3 — Boundary-Railing, Cramér–Rao Identifiability, Conformal Calibration &amp; Spatial Phantom Sandbox</title>
-  <meta name="description" content="Self-contained interactive quantitative MRI v3 workbench demonstrating IVIM pseudo-diffusion boundary-railing, exact 3x3 Fisher–CRLB walls, adaptive split-conformal coverage, deployment shift monitoring, 40x40 spatial phantoms, and D-optimal b-value design." />
+  <title>IVIM UQ Explorer v4 — Clinical Remediation, Client-Side NIfTI Auditor, Cramér–Rao &amp; Conformal Workbench</title>
+  <meta name="description" content="Self-contained interactive quantitative MRI v4 workbench demonstrating IVIM boundary-railing, 3-tier clinical remediation, zero-upload NIfTI-1 audit, exact 3x3 Fisher–CRLB walls, adaptive split-conformal coverage, scan-rescan repeatability, and printable QA sheets." />
   <meta name="author" content="Avery Karlin" />
   <meta name="theme-color" content="#121b2d" />
   <meta name="color-scheme" content="dark light" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="IVIM UQ Explorer v3 — Quantitative MRI Identifiability &amp; Conformal Calibration Workbench" />
-  <meta property="og:description" content="Interactive client-side Web Worker simulation of bi-exponential and 2D (b, TE) IVIM diffusion MRI boundary-railing, shift detection, 2D phantom mapping, and split-conformal UQ." />
+  <meta property="og:title" content="IVIM UQ Explorer v4 — Quantitative MRI Identifiability, Remediation &amp; Conformal Workbench" />
+  <meta property="og:description" content="Interactive client-side Web Worker simulation and zero-upload NIfTI-1 auditor for IVIM diffusion MRI boundary-railing, 3-tier clinical remediation, abstention gating, and split-conformal UQ." />
   <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -26,13 +26,14 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-block">
-        <span class="brand-kicker">Quantitative Diffusion MRI · Web Worker Monte Carlo Workbench · v3</span>
+        <span class="brand-kicker">Quantitative Diffusion MRI · Web Worker Monte Carlo &amp; NIfTI Workbench · v4</span>
         <h1 class="brand-title">IVIM UQ Explorer</h1>
-        <p class="brand-subtitle">Boundary-Railing, Cramér–Rao Identifiability, Conformal Coverage &amp; Deployment Shift Sandbox</p>
+        <p class="brand-subtitle">Boundary-Railing, 3-Tier Remediation, Cramér–Rao Identifiability, Conformal Coverage &amp; Client-Side NIfTI Audit</p>
       </div>
       <nav class="topbar-links" aria-label="Theme, export, and repository actions">
         <button type="button" class="nav-pill" id="btn-theme-toggle" aria-pressed="false">☀ Slide Light</button>
         <button type="button" class="nav-pill" id="btn-copy-link">Copy Scenario Link</button>
+        <button type="button" class="nav-pill nav-pill-gold" id="btn-qa-report">Protocol QA Report</button>
         <button type="button" class="nav-pill" id="btn-export-csv">Export CSV</button>
         <button type="button" class="nav-pill" id="btn-export-json">Export JSON</button>
         <a class="nav-pill nav-pill-primary" href="../#software">← Portfolio (§ II Software)</a>
@@ -254,6 +255,9 @@
           <button type="button" role="tab" class="wb-tab" id="tab-abdiff" data-tab="abdiff" aria-selected="false">
             3 · A/B Protocol Diff
           </button>
+          <button type="button" role="tab" class="wb-tab" id="tab-auditor" data-tab="auditor" aria-selected="false">
+            4 · Clinical Data Auditor
+          </button>
         </div>
 
         <div class="param-switcher" role="group" aria-label="Inspect parameter">
@@ -448,6 +452,52 @@
             </div>
           </article>
         </div>
+
+        <div class="rescan-bar">
+          <button type="button" class="mini-btn" id="btn-toggle-rescan" aria-expanded="false">
+            Scan–Rescan Repeatability (Test–Retest): OFF
+          </button>
+          <span class="mono-readout rescan-bar-hint">
+            Simulates paired Scan 1 vs. Scan 2 acquisitions under the active Forward-Model Reality to compare repeatability vs. conformal uncertainty vs. RMSE
+          </span>
+        </div>
+
+        <article class="panel-card rescan-panel" id="rescan-panel" aria-labelledby="rescan-title" hidden>
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-num">Repeatability Audit · Paired Scan 1 vs. Scan 2</span>
+              <h2 class="panel-title" id="rescan-title">Bland–Altman Repeatability (<span class="js-param-sym">D*</span>)</h2>
+            </div>
+            <div class="panel-toolbar">
+              <span class="panel-note" id="rescan-wcv-badge">wCV: —</span>
+              <button type="button" class="mini-btn" data-export-png="blandAltman">PNG</button>
+            </div>
+          </div>
+          <div class="rescan-kpi-row" id="rescan-kpi-row">
+            <div class="rescan-stat">
+              <span class="rescan-stat-k">Test–Retest Precision (RC = 1.96·SD<sub>diff</sub>)</span>
+              <span class="rescan-stat-v" id="rescan-val-rc">—</span>
+            </div>
+            <div class="rescan-stat">
+              <span class="rescan-stat-k">Mean Conformal Interval Width</span>
+              <span class="rescan-stat-v" id="rescan-val-width">—</span>
+            </div>
+            <div class="rescan-stat">
+              <span class="rescan-stat-k">True Error RMSE (Accuracy)</span>
+              <span class="rescan-stat-v" id="rescan-val-rmse">—</span>
+            </div>
+            <div class="rescan-stat">
+              <span class="rescan-stat-k">Common-Mode Model Bias</span>
+              <span class="rescan-stat-v" id="rescan-val-bias">—</span>
+            </div>
+          </div>
+          <p class="rescan-callout" id="rescan-callout">
+            Tip: Compare parameter <strong>D</strong> (conformal widths closely track repeatability) against <strong>D*</strong> under low-b depletion, or enable Tri-Exponential/Kurtosis reality to see high repeatability fail to guard against common-mode structural bias.
+          </p>
+          <div class="canvas-wrap canvas-wrap-rescan">
+            <canvas id="canvas-bland-altman" role="img" aria-label="Bland-Altman repeatability plot comparing Scan 2 minus Scan 1 against mean estimate"></canvas>
+          </div>
+        </article>
       </div>
 
       <!-- ══════════════════════════════════════════════════════════════════ -->
@@ -471,6 +521,58 @@
             <span class="region-pill">Tumor Rim rail: —</span>
             <span class="region-pill">Necrotic Core rail: —</span>
             <span class="region-pill">Spatial Coverage: —</span>
+          </div>
+        </div>
+
+        <!-- Clinical Remediation (Tier 1–3) & Abstention Gate Controls -->
+        <div class="remediation-strip" id="remediation-strip">
+          <div class="tier3-banner" id="tier3-gate-banner" role="alert" hidden>
+            <span id="tier3-banner-text"><strong>TIER 3 GATE TRIGGERED (&gt;50% Railing)</strong> — Suppressing Voxel-Wise D* Reporting</span>
+            <button type="button" class="mini-btn" id="btn-tier3-enforce" aria-pressed="false">Enforce Tier 3 Fallback: OFF</button>
+          </div>
+
+          <div class="remediation-controls-row">
+            <button type="button" class="mini-btn" id="btn-tier1-mask" aria-pressed="false">
+              Apply Tier 1 Railing Mask (Exclude Bound-Pinned Voxels): OFF
+            </button>
+            <span class="tier2-pill" id="tier2-advisory-pill">Tier 2 Status: Nominal (&le;30%)</span>
+            <label class="inline-ctrl" for="ctrl-phantom-sigma">
+              <span>Tier 2 Pre-Fit Gaussian &sigma;<sub>px</sub>:</span>
+              <input type="range" id="ctrl-phantom-sigma" min="0" max="2" step="0.25" value="0" />
+              <output id="val-phantom-sigma" for="ctrl-phantom-sigma" class="mono-readout">0.00 px</output>
+            </label>
+            <button type="button" class="mini-btn" id="btn-roi-average" aria-pressed="false">
+              Whole-ROI Signal Averaging: OFF
+            </button>
+          </div>
+
+          <div class="abstention-controls-row">
+            <button type="button" class="mini-btn" id="btn-abstention-toggle" aria-pressed="false">
+              Clinical Abstention Gate: OFF
+            </button>
+            <label class="inline-ctrl" for="ctrl-abstention-cutoff">
+              <span id="abstention-cutoff-label">D* Cutoff:</span>
+              <input type="range" id="ctrl-abstention-cutoff" min="5" max="120" step="1" value="55" />
+              <output id="val-abstention-cutoff" for="ctrl-abstention-cutoff" class="mono-readout">55 &times; 10⁻³</output>
+            </label>
+            <div class="abstention-metrics" id="abstention-summary-strip" hidden></div>
+          </div>
+
+          <div class="table-scroll remediation-table-wrap">
+            <table class="ab-table remediation-table" aria-label="Tier 1 regional bound-railing and bias reduction summary">
+              <thead>
+                <tr>
+                  <th scope="col">Anatomical ROI</th>
+                  <th scope="col">ROI Railing %</th>
+                  <th scope="col">True D* Median</th>
+                  <th scope="col">Unmasked D* Median (Bias)</th>
+                  <th scope="col">Tier 1 Masked D* Median (Bias)</th>
+                </tr>
+              </thead>
+              <tbody id="tier1-table-body">
+                <tr><td colspan="5">Open Tab 2 to compute regional Tier 1–3 audit…</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -523,7 +625,7 @@
           <article class="panel-card" aria-labelledby="pm4-title">
             <div class="panel-header">
               <div class="panel-title-group">
-                <span class="panel-num">Spatial Map 04 · Empirical Validity</span>
+                <span class="panel-num" id="pm4-kicker">Spatial Map 04 · Empirical Validity</span>
                 <h2 class="panel-title" id="pm4-title">Coverage Hit / Miss Map</h2>
               </div>
               <div class="panel-toolbar">
@@ -675,6 +777,200 @@
         </div>
       </div>
 
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <!-- TAB 4: ZERO-UPLOAD CLIENT-SIDE NIFTI (.nii / .nii.gz) & CSV AUDITOR -->
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <div class="wb-tabpanel" id="tabpanel-auditor" role="tabpanel" aria-labelledby="tab-auditor" hidden>
+        <div class="auditor-trust-banner">
+          <div class="auditor-trust-copy">
+            <span class="trust-dot" aria-hidden="true"></span>
+            <div>
+              <strong>100% Client-Side — Zero Network Upload (GDPR / HIPAA Safe Local Processing)</strong>
+              <span class="auditor-trust-sub">All NIfTI-1 binary header decoding, native gzip decompression, ROI masking, and IVIM NLLS fitting run strictly in browser memory.</span>
+            </div>
+          </div>
+          <button type="button" class="mini-btn mini-btn-primary" id="btn-load-sample-nifti">
+            Load Sample 4D Slice (48&times;48&times;3&times;10 .nii)
+          </button>
+        </div>
+
+        <div class="auditor-setup-grid">
+          <article class="panel-card" aria-labelledby="aud-upload-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Input 01 · Local Volume &amp; Diffusion Gradients</span>
+                <h2 class="panel-title" id="aud-upload-title">Upload 4D NIfTI (.nii / .nii.gz) or Batch Voxel CSV</h2>
+              </div>
+            </div>
+
+            <div class="nifti-dropzone" id="nifti-dropzone" tabindex="0" role="region" aria-label="Drop 4D NIfTI volume, .bval file, or batch voxel CSV">
+              <p class="dropzone-title">Drop <code>.nii</code> / <code>.nii.gz</code> (+ optional <code>.bval</code>) or batch <code>.csv</code> here</p>
+              <p class="dropzone-sub">Or select local files — multi-file selection of scan + companion <code>.bval</code> supported.</p>
+              <div class="dropzone-actions">
+                <label class="mini-btn mini-btn-primary file-label">
+                  Choose .nii / .nii.gz / .csv
+                  <input type="file" id="nifti-file-input" accept=".nii,.gz,.nii.gz,.bval,.csv,.txt,text/csv,application/gzip" multiple hidden />
+                </label>
+                <label class="mini-btn file-label">
+                  Load .bval File
+                  <input type="file" id="auditor-bval-file" accept=".bval,.txt,.csv" hidden />
+                </label>
+              </div>
+            </div>
+
+            <div class="auditor-bval-row">
+              <label class="control-label" for="auditor-bval-input">
+                <span>Companion b-Values (s/mm²)</span>
+                <span class="mono-readout" id="auditor-nb-badge">10 b-values</span>
+              </label>
+              <input type="text" id="auditor-bval-input" class="mono-input" value="0, 10, 20, 30, 50, 80, 100, 200, 400, 800" spellcheck="false" />
+              <div class="inline-error" id="auditor-bval-error" role="alert" hidden></div>
+            </div>
+
+            <div class="mono-readout auditor-meta-status" id="auditor-meta-status">
+              No local volume loaded yet. Click "Load Sample 4D Slice" above or drop a .nii / .nii.gz / .csv file.
+            </div>
+          </article>
+
+          <article class="panel-card" aria-labelledby="aud-preview-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Input 02 · Drag Rectangle to Define ROI</span>
+                <h2 class="panel-title" id="aud-preview-title">Axial Slice Preview &amp; Rectangular ROI Selector</h2>
+              </div>
+              <div class="panel-toolbar">
+                <button type="button" class="mini-btn is-active" id="btn-auditor-automask" aria-pressed="true">Auto-Mask Foreground: ON</button>
+                <button type="button" class="mini-btn" id="btn-auditor-reset-roi">Full Slice ROI</button>
+              </div>
+            </div>
+
+            <div class="auditor-scrubbers">
+              <label class="inline-ctrl" for="ctrl-auditor-z">
+                <span>Slice Z:</span>
+                <input type="range" id="ctrl-auditor-z" min="0" max="2" step="1" value="1" />
+                <output id="val-auditor-z" for="ctrl-auditor-z" class="mono-readout">1 / 1</output>
+              </label>
+              <label class="inline-ctrl" for="ctrl-auditor-b">
+                <span>Preview b:</span>
+                <input type="range" id="ctrl-auditor-b" min="0" max="9" step="1" value="0" />
+                <output id="val-auditor-b" for="ctrl-auditor-b" class="mono-readout">b = 0</output>
+              </label>
+              <label class="inline-ctrl" for="ctrl-auditor-sigma">
+                <span>Pre-Fit &sigma;<sub>px</sub>:</span>
+                <input type="range" id="ctrl-auditor-sigma" min="0" max="2" step="0.25" value="0" />
+                <output id="val-auditor-sigma" for="ctrl-auditor-sigma" class="mono-readout">0.00 px</output>
+              </label>
+            </div>
+
+            <div class="auditor-actions-bar">
+              <button type="button" class="mini-btn mini-btn-primary" id="btn-run-slice-audit">Run Local IVIM + Railing Audit</button>
+              <button type="button" class="mini-btn" id="btn-export-audit-csv" disabled>Export Audited Voxels CSV</button>
+              <span class="mono-readout auditor-roi-readout" id="auditor-roi-readout">ROI: Full slice foreground</span>
+            </div>
+
+            <div class="phantom-progress-wrap" id="auditor-progress-wrap" hidden>
+              <span class="mono-readout" id="auditor-progress-label">Auditing slice ROI…</span>
+              <progress id="auditor-progress" value="0" max="100"></progress>
+            </div>
+
+            <div class="canvas-wrap canvas-wrap-phantom">
+              <canvas id="canvas-nifti-preview" role="img" aria-label="Axial DWI slice preview with click-and-drag rectangular ROI selection"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <div class="auditor-tier-banner" id="auditor-tier-banner" hidden></div>
+
+        <div class="phantom-grid-2x2">
+          <article class="panel-card" aria-labelledby="aud-s0-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Clinical Output 01 · Magnitude</span>
+                <h2 class="panel-title" id="aud-s0-title">Baseline Signal S<sub>0</sub></h2>
+              </div>
+              <div class="panel-toolbar">
+                <button type="button" class="mini-btn" data-export-png="audS0">PNG</button>
+              </div>
+            </div>
+            <div class="canvas-wrap canvas-wrap-phantom">
+              <canvas id="canvas-aud-s0" role="img" aria-label="Audited baseline signal S0 parametric map"></canvas>
+            </div>
+          </article>
+
+          <article class="panel-card" aria-labelledby="aud-d-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Clinical Output 02 · Slow Component</span>
+                <h2 class="panel-title" id="aud-d-title">Tissue Diffusivity D&#770; (&times;10⁻³ mm²/s)</h2>
+              </div>
+              <div class="panel-toolbar">
+                <button type="button" class="mini-btn" data-export-png="audD">PNG</button>
+              </div>
+            </div>
+            <div class="canvas-wrap canvas-wrap-phantom">
+              <canvas id="canvas-aud-d" role="img" aria-label="Audited slow tissue diffusivity D parametric map"></canvas>
+            </div>
+          </article>
+
+          <article class="panel-card" aria-labelledby="aud-f-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Clinical Output 03 · Vascular Fraction</span>
+                <h2 class="panel-title" id="aud-f-title">Perfusion Fraction f&#770;</h2>
+              </div>
+              <div class="panel-toolbar">
+                <button type="button" class="mini-btn" data-export-png="audF">PNG</button>
+              </div>
+            </div>
+            <div class="canvas-wrap canvas-wrap-phantom">
+              <canvas id="canvas-aud-f" role="img" aria-label="Audited perfusion fraction f parametric map"></canvas>
+            </div>
+          </article>
+
+          <article class="panel-card" aria-labelledby="aud-ds-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Clinical Output 04 · Fast Perfusion &amp; QC</span>
+                <h2 class="panel-title" id="aud-ds-title">Pseudo-Diffusion D&#770;* + Railing Overlay</h2>
+              </div>
+              <div class="panel-toolbar">
+                <button type="button" class="mini-btn" data-export-png="audDs">PNG</button>
+              </div>
+            </div>
+            <div class="canvas-wrap canvas-wrap-phantom">
+              <canvas id="canvas-aud-ds" role="img" aria-label="Audited pseudo-diffusion D-star map with coral bound-railed voxels"></canvas>
+            </div>
+          </article>
+        </div>
+
+        <article class="panel-card phantom-inspector" id="auditor-inspector" aria-labelledby="aud-vox-title">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-num">Audited Voxel Probe · Click Any Audited Pixel Above</span>
+              <h2 class="panel-title" id="aud-vox-title">Audited Voxel Curve Inspector</h2>
+            </div>
+            <div class="panel-toolbar">
+              <span class="mono-readout" id="aud-voxel-coords">Awaiting slice audit…</span>
+            </div>
+          </div>
+          <div class="inspector-layout">
+            <div class="canvas-wrap canvas-wrap-inspector">
+              <canvas id="canvas-auditor-voxel" role="img" aria-label="Normalized clinical DWI signal samples and fitted bi-exponential curve"></canvas>
+            </div>
+            <div class="inspector-details">
+              <div class="inspector-stat">
+                <span class="inspector-k">Fitted IVIM Parameters</span>
+                <span class="inspector-v" id="aud-voxel-params">—</span>
+              </div>
+              <div class="inspector-stat">
+                <span class="inspector-k">Railing &amp; Tier QC Status</span>
+                <span class="inspector-v" id="aud-voxel-rail">—</span>
+              </div>
+            </div>
+          </div>
+        </article>
+      </div>
+
       <!-- Live "Reproduce in Python" Collapsible Drawer -->
       <details class="python-drawer" id="python-drawer">
         <summary>
@@ -720,6 +1016,26 @@
   <!-- Linked Voxel Hover Floating Tooltip -->
   <div id="linked-hover-tooltip" class="hover-tooltip" role="status" hidden></div>
 
+  <!-- Printable Protocol QA Report Preview Dialog (native modal with closedby="any") -->
+  <dialog id="qa-report-dialog" class="qa-dialog" aria-labelledby="qa-dialog-title" closedby="any">
+    <div class="qa-dialog-header">
+      <div>
+        <span class="panel-num">Clinical Physics Deliverable · Letter / A4 Print-Ready</span>
+        <h2 class="qa-dialog-title" id="qa-dialog-title">IVIM Protocol Quality-Assurance Summary</h2>
+      </div>
+      <div class="qa-dialog-actions">
+        <button type="button" class="mini-btn mini-btn-primary" id="btn-print-qa" autofocus>Print / Save as PDF</button>
+        <button type="button" class="mini-btn" id="btn-close-qa">Close</button>
+      </div>
+    </div>
+    <div id="qa-dialog-preview" class="qa-dialog-preview"></div>
+  </dialog>
+
+  <!-- Dedicated 1-Page Print Target (@media print hides all siblings and prints this sheet) -->
+  <section id="qa-print-sheet" class="qa-print-sheet" aria-label="Printable IVIM Protocol Quality-Assurance Sheet"></section>
+
+  <script src="./nifti_parser.js"></script>
+  <script src="./qr_svg.js"></script>
   <script src="./ivim_worker.js"></script>
   <script src="./ivim_explorer.js"></script>
 </body>

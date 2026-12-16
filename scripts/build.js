@@ -12,6 +12,8 @@ const CANONICAL_FILES = [
   'llms.txt',
   'demo/index.html',
   'demo/styles.css',
+  'demo/nifti_parser.js',
+  'demo/qr_svg.js',
   'demo/ivim_worker.js',
   'demo/ivim_explorer.js',
 ];

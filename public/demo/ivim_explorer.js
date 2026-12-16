@@ -1,20 +1,24 @@
 /* ============================================================================
- * IVIM UQ Explorer v3 — Interactive Controller, Web Worker Bridge & Canvas Renderer
+ * IVIM UQ Explorer v4 — Interactive Controller, Web Worker Bridge & Canvas Renderer
  * Pure vanilla ES6 JavaScript · Zero external dependencies · Zero API calls
  * Companion interactive sandbox for sextantIVIM, conformalIVIM & IVIMBench
  * ============================================================================ */
 (function (root, factory) {
   let Engine = root.IVIMEngine;
-  if (!Engine && typeof module === 'object' && module.exports) {
-    Engine = require('./ivim_worker.js');
+  let NIfTI = root.NIfTIParser;
+  let QRGen = root.QRCodeSVG;
+  if (typeof module === 'object' && module.exports) {
+    if (!Engine) Engine = require('./ivim_worker.js');
+    if (!NIfTI) NIfTI = require('./nifti_parser.js');
+    if (!QRGen) QRGen = require('./qr_svg.js');
   }
-  const api = factory(Engine);
+  const api = factory(Engine, NIfTI, QRGen);
   if (typeof module === 'object' && module.exports) {
     module.exports = api;
   } else {
     root.IVIMExplorer = api;
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Engine) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Engine, NIfTI, QRGen) {
   'use strict';
 
   const {
@@ -46,7 +50,11 @@
     computeIdentifiabilityWallMap,
     PHANTOM_SIZE,
     PHANTOM_REGION_NAMES,
+    medianOf,
+    smoothSlice2DGaussian,
     runPhantomExperiment,
+    computeAbstentionMetrics,
+    auditClinicalSlice,
     runABProtocolComparison,
     optimizeBScheduleDOptimal,
     parseAndFitUserVoxel,
@@ -969,9 +977,17 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3. Canvas Renderers — Tab 2 (2D Synthetic Tissue Phantom)
+  // 3. Canvas Renderers — Tab 2 (2D Synthetic Tissue Phantom) & Tab 1/4 v4 Views
   // --------------------------------------------------------------------------
-  function renderSinglePhantomCanvas(canvas, phantom, mode, activeParam, selectedPixel, showRailOverlay) {
+  function renderSinglePhantomCanvas(
+    canvas,
+    phantom,
+    mode,
+    activeParam,
+    selectedPixel,
+    showRailOverlay,
+    extraOpts = {}
+  ) {
     if (!canvas || !phantom) return null;
     const { ctx, w, h, P } = setupHiDPICanvas(canvas);
     const meta = PARAM_META[activeParam] || PARAM_META.Ds;
@@ -995,6 +1011,15 @@
     const widthArr = phantom.widthMaps[activeParam];
     const hitArr = phantom.hitMaps[activeParam];
     const railArr = phantom.railedMaps[activeParam];
+    const tier1MaskOn = Boolean(extraOpts.tier1Mask);
+    const tier3Suppressed =
+      mode === 'fit' &&
+      Boolean(extraOpts.tier3Enforce) &&
+      phantom.summary &&
+      phantom.summary.tier3Triggered &&
+      activeParam === 'Ds';
+    const abstOn = mode === 'hit' && Boolean(extraOpts.abstention) && extraOpts.abstMetrics;
+    const clsMap = abstOn ? extraOpts.abstMetrics.clsMap : null;
 
     for (let r = 0; r < N; r++) {
       for (let c = 0; c < N; c++) {
@@ -1010,8 +1035,33 @@
         }
 
         if (mode === 'hit') {
-          ctx.fillStyle = hitArr[idx] ? P.teal : P.coral;
+          if (abstOn && clsMap) {
+            const cls = clsMap[idx];
+            ctx.fillStyle =
+              cls === 3
+                ? P.emerald
+                : cls === 2
+                ? P.amber
+                : P.isLight
+                ? '#475569'
+                : '#334155';
+          } else {
+            ctx.fillStyle = hitArr[idx] ? P.teal : P.coral;
+          }
           ctx.fillRect(px, py, cell + 0.5, cell + 0.5);
+          continue;
+        }
+
+        if (mode === 'fit' && tier1MaskOn && railArr[idx] !== 0) {
+          // Tier 1 Excluded QC mask visual: dark slate + subtle diagonal hatch
+          ctx.fillStyle = P.isLight ? '#cbd5e1' : '#1e293b';
+          ctx.fillRect(px, py, cell + 0.5, cell + 0.5);
+          ctx.strokeStyle = P.isLight ? '#94a3b8' : '#475569';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(px + 1, py + cell - 1);
+          ctx.lineTo(px + cell - 1, py + 1);
+          ctx.stroke();
           continue;
         }
 
@@ -1035,6 +1085,23 @@
           ctx.strokeRect(px + cell * 0.18, py + cell * 0.18, cell * 0.64, cell * 0.64);
         }
       }
+    }
+
+    if (tier3Suppressed) {
+      ctx.fillStyle = P.isLight ? 'rgba(255, 241, 242, 0.84)' : 'rgba(9, 14, 24, 0.80)';
+      ctx.fillRect(x0, y0, size, size);
+      ctx.strokeStyle = P.coral;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(x0 + 6, y0 + size * 0.28, size - 12, size * 0.44);
+      ctx.fillStyle = P.coral;
+      ctx.textAlign = 'center';
+      ctx.font = `700 11px ${P.mono}`;
+      ctx.fillText('TIER 3 PROTOCOL GATE ACTIVE', x0 + size / 2, y0 + size * 0.43);
+      ctx.fillStyle = P.ink;
+      ctx.font = `10px ${P.mono}`;
+      ctx.fillText('Voxel D* Suppressed (>50% Railing)', x0 + size / 2, y0 + size * 0.52);
+      ctx.fillStyle = P.teal;
+      ctx.fillText('Fallback: Report Segmented (D, f) / MAP', x0 + size / 2, y0 + size * 0.61);
     }
 
     // Frame border
@@ -1066,15 +1133,34 @@
     const barH = 9;
     ctx.font = `10px ${P.mono}`;
     if (mode === 'hit') {
-      ctx.fillStyle = P.teal;
-      ctx.fillRect(x0, barY, 12, barH);
-      ctx.fillStyle = P.ink2;
-      ctx.textAlign = 'left';
-      ctx.fillText('Covered (Inside CI)', x0 + 16, barY + 8);
-      ctx.fillStyle = P.coral;
-      ctx.fillRect(x0 + size * 0.56, barY, 12, barH);
-      ctx.fillStyle = P.ink2;
-      ctx.fillText('Missed', x0 + size * 0.56 + 16, barY + 8);
+      if (abstOn) {
+        const sw = size / 3;
+        ctx.fillStyle = P.emerald;
+        ctx.fillRect(x0, barY, 10, barH);
+        ctx.fillStyle = P.ink2;
+        ctx.textAlign = 'left';
+        ctx.fillText('Pos (>c)', x0 + 13, barY + 8);
+
+        ctx.fillStyle = P.isLight ? '#475569' : '#334155';
+        ctx.fillRect(x0 + sw, barY, 10, barH);
+        ctx.fillStyle = P.ink2;
+        ctx.fillText('Neg (<c)', x0 + sw + 13, barY + 8);
+
+        ctx.fillStyle = P.amber;
+        ctx.fillRect(x0 + sw * 2, barY, 10, barH);
+        ctx.fillStyle = P.ink2;
+        ctx.fillText('Abstain', x0 + sw * 2 + 13, barY + 8);
+      } else {
+        ctx.fillStyle = P.teal;
+        ctx.fillRect(x0, barY, 12, barH);
+        ctx.fillStyle = P.ink2;
+        ctx.textAlign = 'left';
+        ctx.fillText('Covered (Inside CI)', x0 + 16, barY + 8);
+        ctx.fillStyle = P.coral;
+        ctx.fillRect(x0 + size * 0.56, barY, 12, barH);
+        ctx.fillStyle = P.ink2;
+        ctx.fillText('Missed', x0 + size * 0.56 + 16, barY + 8);
+      }
     } else {
       for (let k = 0; k < 48; k++) {
         const rgb = viridisLuxuryRGB(k / 47, P.isLight);
@@ -1181,6 +1267,339 @@
       ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.arc(xOfB(sched.b[m]), yOfS(yPts[m]), 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, ph);
+  }
+
+  function renderBlandAltmanPanel(canvas, rescanObj, activeParam) {
+    if (!canvas || !rescanObj) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const meta = PARAM_META[activeParam] || PARAM_META.Ds;
+    const pts = rescanObj.points || [];
+    if (!pts.length) return;
+
+    const pad = { top: 20, right: 20, bottom: 34, left: 54 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let maxAbsY = Math.max(Math.abs(rescanObj.loaHi), Math.abs(rescanObj.loaLo), 1e-3);
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i].mean < minX) minX = pts[i].mean;
+      if (pts[i].mean > maxX) maxX = pts[i].mean;
+      const ad = Math.abs(pts[i].diff);
+      if (ad > maxAbsY) maxAbsY = ad;
+    }
+    const spanX = Math.max(maxX - minX, (meta.max - meta.min) * meta.scale * 0.15);
+    const xLo = minX - spanX * 0.08;
+    const xHi = maxX + spanX * 0.08;
+    const yLim = maxAbsY * 1.18;
+
+    const xOf = (v) => pad.left + ((v - xLo) / Math.max(xHi - xLo, 1e-9)) * pw;
+    const yOf = (v) => pad.top + ph * (0.5 - v / (2 * yLim));
+
+    // Shaded 95% LoA band
+    const yLoaHi = yOf(rescanObj.loaHi);
+    const yLoaLo = yOf(rescanObj.loaLo);
+    ctx.fillStyle = P.goldDim;
+    ctx.fillRect(pad.left, Math.min(yLoaHi, yLoaLo), pw, Math.abs(yLoaLo - yLoaHi));
+
+    // Horizontal reference lines (0, meanDiff, LoA)
+    ctx.strokeStyle = P.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, yOf(0));
+    ctx.lineTo(pad.left + pw, yOf(0));
+    ctx.stroke();
+
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = P.gold;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, yOf(rescanObj.meanDiff));
+    ctx.lineTo(pad.left + pw, yOf(rescanObj.meanDiff));
+    ctx.stroke();
+
+    ctx.strokeStyle = P.coral;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, yLoaHi);
+    ctx.lineTo(pad.left + pw, yLoaHi);
+    ctx.moveTo(pad.left, yLoaLo);
+    ctx.lineTo(pad.left + pw, yLoaLo);
+    ctx.stroke();
+    ctx.restore();
+
+    // Points
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      ctx.fillStyle = p.railedEither ? P.coral : P.teal;
+      ctx.beginPath();
+      ctx.arc(xOf(p.mean), yOf(p.diff), p.railedEither ? 4.2 : 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Labels & Axes
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'right';
+    ctx.fillText(`+${yLim.toFixed(meta.decimals)}`, pad.left - 6, pad.top + 8);
+    ctx.fillText('0', pad.left - 6, yOf(0) + 3);
+    ctx.fillText(`−${yLim.toFixed(meta.decimals)}`, pad.left - 6, pad.top + ph);
+
+    ctx.fillStyle = P.coral;
+    ctx.textAlign = 'left';
+    ctx.fillText(`+1.96 SD: ${rescanObj.loaHi.toFixed(meta.decimals)}`, pad.left + 6, Math.max(pad.top + 10, yLoaHi - 4));
+    ctx.fillText(`−1.96 SD: ${rescanObj.loaLo.toFixed(meta.decimals)}`, pad.left + 6, Math.min(pad.top + ph - 4, yLoaLo + 12));
+
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    ctx.fillText(`Mean of Scan 1 & Scan 2 (${meta.symbol} ${meta.unit})`, pad.left + pw / 2, h - 8);
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, ph);
+  }
+
+  function renderClinicalPreviewCanvas(canvas, sliceInfo) {
+    if (!canvas || !sliceInfo || !sliceInfo.sliceSignals) return null;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const { nx, ny, nb, sliceSignals, bIdx, roiBox, dragBox, fgMask } = sliceInfo;
+
+    const pad = { top: 8, right: 8, bottom: 24, left: 8 };
+    const size = Math.min(w - pad.left - pad.right, h - pad.top - pad.bottom);
+    const x0 = pad.left + (w - pad.left - pad.right - size) / 2;
+    const y0 = pad.top;
+    const cw = size / Math.max(nx, 1);
+    const ch = size / Math.max(ny, 1);
+
+    const nPix = nx * ny;
+    const vals = new Float32Array(nPix);
+    let maxVal = 1e-6;
+    for (let i = 0; i < nPix; i++) {
+      const v = Math.max(0, sliceSignals[i * nb + bIdx] || 0);
+      vals[i] = v;
+      if (v > maxVal) maxVal = v;
+    }
+
+    for (let r = 0; r < ny; r++) {
+      for (let c = 0; c < nx; c++) {
+        const idx = r * nx + c;
+        const g = Math.round(clamp(vals[idx] / maxVal, 0, 1) * 245);
+        ctx.fillStyle = `rgb(${g},${g},${g})`;
+        ctx.fillRect(x0 + c * cw, y0 + r * ch, cw + 0.5, ch + 0.5);
+        if (fgMask && fgMask[idx] === 1) {
+          ctx.fillStyle = 'rgba(45, 212, 191, 0.14)';
+          ctx.fillRect(x0 + c * cw, y0 + r * ch, cw + 0.5, ch + 0.5);
+        }
+      }
+    }
+
+    const activeBox = dragBox || roiBox;
+    if (activeBox) {
+      ctx.save();
+      ctx.strokeStyle = P.goldBright;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 3]);
+      ctx.strokeRect(
+        x0 + activeBox.x0 * cw,
+        y0 + activeBox.y0 * ch,
+        (activeBox.x1 - activeBox.x0 + 1) * cw,
+        (activeBox.y1 - activeBox.y0 + 1) * ch
+      );
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(x0, y0, size, size);
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    ctx.fillText(`Axial ${nx}×${ny} · Drag rectangle to restrict audit ROI`, x0 + size / 2, h - 6);
+
+    return { x0, y0, size, nx, ny };
+  }
+
+  function renderClinicalParamCanvas(canvas, audit, mapKey, selectedPixel) {
+    if (!canvas || !audit) return null;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const nx = audit.nx;
+    const ny = audit.ny;
+    const pad = { top: 8, right: 10, bottom: 36, left: 10 };
+    const size = Math.min(w - pad.left - pad.right, h - pad.top - pad.bottom);
+    const x0 = pad.left + (w - pad.left - pad.right - size) / 2;
+    const y0 = pad.top;
+    const cw = size / Math.max(nx, 1);
+    const ch = size / Math.max(ny, 1);
+
+    let minVal = 0;
+    let maxVal = 100;
+    let unit = '';
+    let dec = 1;
+    let scale = 1;
+    let arr = audit.dsMap;
+
+    if (mapKey === 's0') {
+      arr = audit.s0Map;
+      let mx = 1;
+      for (let i = 0; i < arr.length; i++) if (arr[i] > mx) mx = arr[i];
+      maxVal = mx;
+      unit = 'a.u.';
+      dec = 0;
+    } else if (mapKey === 'd') {
+      arr = audit.dMap;
+      minVal = 0.1;
+      maxVal = 3.2;
+      scale = 1e3;
+      unit = '×10⁻³';
+      dec = 2;
+    } else if (mapKey === 'f') {
+      arr = audit.fMap;
+      minVal = 0.0;
+      maxVal = 0.5;
+      scale = 1;
+      unit = 'frac';
+      dec = 2;
+    } else {
+      arr = audit.dsMap;
+      minVal = 3.0;
+      maxVal = 125.0;
+      scale = 1e3;
+      unit = '×10⁻³';
+      dec = 1;
+    }
+
+    for (let r = 0; r < ny; r++) {
+      for (let c = 0; c < nx; c++) {
+        const idx = r * nx + c;
+        const px = x0 + c * cw;
+        const py = y0 + r * ch;
+        if (!audit.auditedMask[idx]) {
+          ctx.fillStyle = P.airBg;
+          ctx.fillRect(px, py, cw + 0.5, ch + 0.5);
+          continue;
+        }
+        const v = arr[idx] * scale;
+        const t = (v - minVal) / Math.max(maxVal - minVal, 1e-6);
+        const rgb = viridisLuxuryRGB(t, P.isLight);
+        ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+        ctx.fillRect(px, py, cw + 0.5, ch + 0.5);
+
+        if (mapKey === 'ds' && audit.railedMap[idx] !== 0) {
+          ctx.fillStyle = P.coral;
+          ctx.strokeStyle = P.isLight ? '#9f1239' : '#fff1f2';
+          ctx.lineWidth = 0.8;
+          ctx.fillRect(px + cw * 0.18, py + ch * 0.18, cw * 0.64, ch * 0.64);
+          ctx.strokeRect(px + cw * 0.18, py + ch * 0.18, cw * 0.64, ch * 0.64);
+        }
+      }
+    }
+
+    if (selectedPixel) {
+      ctx.save();
+      ctx.strokeStyle = P.goldBright;
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(
+        x0 + selectedPixel.col * cw - 1,
+        y0 + selectedPixel.row * ch - 1,
+        cw + 2,
+        ch + 2
+      );
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(x0, y0, size, size);
+
+    const barY = y0 + size + 9;
+    const barH = 9;
+    for (let k = 0; k < 48; k++) {
+      const rgb = viridisLuxuryRGB(k / 47, P.isLight);
+      ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      ctx.fillRect(x0 + (k / 48) * size, barY, size / 48 + 1, barH);
+    }
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(x0, barY, size, barH);
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'left';
+    ctx.fillText(minVal.toFixed(dec), x0, barY + 21);
+    ctx.textAlign = 'center';
+    ctx.fillText(`${mapKey.toUpperCase()} (${unit})`, x0 + size / 2, barY + 21);
+    ctx.textAlign = 'right';
+    ctx.fillText(maxVal.toFixed(dec), x0 + size, barY + 21);
+
+    return { x0, y0, size, nx, ny };
+  }
+
+  function renderAuditorVoxelPlot(canvas, audit, row, col) {
+    if (!canvas || !audit) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const idx = row * audit.nx + col;
+    const normIdx = audit.normIndexByPixel ? audit.normIndexByPixel[idx] : -1;
+    if (normIdx < 0) return;
+
+    const bVals = audit.bValues;
+    const nb = bVals.length;
+    const yStart = normIdx * nb;
+    const yPts = audit.normSignals.subarray(yStart, yStart + nb);
+
+    const fitD = audit.dMap[idx];
+    const fitDs = audit.dsMap[idx];
+    const fitF = audit.fMap[idx];
+    const railed = audit.railedMap[idx] !== 0;
+
+    const pad = { top: 14, right: 14, bottom: 30, left: 42 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+    const bMax = Math.max(800, ...bVals);
+    const xOfB = (b) => pad.left + (b / bMax) * pw;
+    const yOfS = (s) => pad.top + ph * (1 - clamp(s / 1.15, 0, 1));
+
+    ctx.strokeStyle = P.grid;
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    for (const bt of [0, Math.round(bMax * 0.25), Math.round(bMax * 0.5), Math.round(bMax * 0.75), bMax]) {
+      const x = xOfB(bt);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.top);
+      ctx.lineTo(x, pad.top + ph);
+      ctx.stroke();
+      ctx.fillText(String(bt), x, pad.top + ph + 13);
+    }
+    ctx.textAlign = 'right';
+    for (const yt of [0, 0.5, 1.0]) {
+      const y = yOfS(yt);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + pw, y);
+      ctx.stroke();
+      ctx.fillText(yt.toFixed(1), pad.left - 5, y + 3);
+    }
+
+    ctx.strokeStyle = railed ? P.coral : P.gold;
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    for (let k = 0; k <= 80; k++) {
+      const b = (k / 80) * bMax;
+      const s = fitF * Math.exp(-b * fitDs) + (1 - fitF) * Math.exp(-b * fitD);
+      if (k === 0) ctx.moveTo(xOfB(b), yOfS(s));
+      else ctx.lineTo(xOfB(b), yOfS(s));
+    }
+    ctx.stroke();
+
+    for (let m = 0; m < nb; m++) {
+      ctx.fillStyle = P.navyAbyss;
+      ctx.strokeStyle = P.teal;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(xOfB(bVals[m]), yOfS(yPts[m]), 3.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -1585,6 +2004,16 @@
       }
     }
 
+    function getCutoffConfig(paramKey) {
+      if (paramKey === 'f') {
+        return { min: 0.03, max: 0.45, step: 0.01, def: 0.18, decimals: 2, label: 'f Cutoff:', unit: '' };
+      }
+      if (paramKey === 'D') {
+        return { min: 0.4, max: 2.5, step: 0.05, def: 1.25, decimals: 2, label: 'D Cutoff:', unit: '× 10⁻³' };
+      }
+      return { min: 5, max: 120, step: 1, def: 55, decimals: 0, label: 'D* Cutoff:', unit: '× 10⁻³' };
+    }
+
     const state = {
       activeTab: 'cohort',
       activeParam: 'Ds',
@@ -1611,24 +2040,50 @@
       userVoxel: null,
       lastResult: null,
       lastWallMap: null,
+      rescan: false,
       lastPhantom: null,
       phantomDirty: true,
       phantomShowRailOverlay: true,
       phantomRow: 18,
       phantomCol: 23,
+      tier1Mask: false,
+      phantomSigma: 0.0,
+      wholeRoiAverage: false,
+      tier3Enforce: false,
+      abstentionOn: false,
+      abstentionCutoff: 55,
+      abstentionCutoffCustom: false,
       protocolAId: 'clinical_sparse_6b',
       protocolBId: 'multi_echo_2d',
       lastAB: null,
       optBudget: 10,
       lastOpt: null,
       theme: 'dark',
+      // Tab 4 clinical auditor state
+      auditorVolume: null,
+      auditorSlice: null,
+      auditorBValues: [0, 10, 20, 30, 50, 80, 100, 200, 400, 800],
+      auditorFileName: '',
+      auditorIsGzip: false,
+      auditorZ: 0,
+      auditorBIdx: 0,
+      auditorAutoMask: true,
+      auditorSigma: 0.0,
+      auditorRoiBox: null,
+      auditorCustomFgMask: null,
+      lastAudit: null,
+      auditorRow: 24,
+      auditorCol: 24,
     };
 
     // Hydrate from URL query parameters
     if (typeof window !== 'undefined' && window.location && window.location.search) {
       const q = new URLSearchParams(window.location.search);
-      if (['cohort', 'phantom', 'abdiff'].includes(q.get('tab'))) state.activeTab = q.get('tab');
-      if (['Ds', 'f', 'D'].includes(q.get('param'))) state.activeParam = q.get('param');
+      if (['cohort', 'phantom', 'abdiff', 'auditor'].includes(q.get('tab'))) state.activeTab = q.get('tab');
+      if (['Ds', 'f', 'D'].includes(q.get('param'))) {
+        state.activeParam = q.get('param');
+        state.abstentionCutoff = getCutoffConfig(state.activeParam).def;
+      }
       if (q.get('tissue') && (TISSUE_PRESETS[q.get('tissue')] || q.get('tissue') === 'custom')) {
         state.tissuePreset = q.get('tissue');
         if (TISSUE_PRESETS[state.tissuePreset]) {
@@ -1657,11 +2112,29 @@
       if (['biexp', 'triexp', 'kurtosis'].includes(q.get('reality'))) state.reality = q.get('reality');
       if (q.get('seed')) state.seed = (parseInt(q.get('seed'), 10) >>> 0) || 20260613;
       if (q.get('theme') === 'light') state.theme = 'light';
+      if (q.get('rescan') === '1') state.rescan = true;
+      if (q.get('tier1') === '1') state.tier1Mask = true;
+      if (q.get('sigma') !== null) {
+        const sig = parseFloat(q.get('sigma'));
+        if (Number.isFinite(sig)) state.phantomSigma = clamp(Math.round(sig * 4) / 4, 0, 2);
+      }
+      if (q.get('roiavg') === '1') state.wholeRoiAverage = true;
+      if (q.get('tier3') === '1') state.tier3Enforce = true;
+      if (q.get('abstain') === '1') state.abstentionOn = true;
+      if (q.get('cutoff') !== null) {
+        const cfg = getCutoffConfig(state.activeParam);
+        const cv = parseFloat(q.get('cutoff'));
+        if (Number.isFinite(cv)) {
+          state.abstentionCutoff = clamp(cv, cfg.min, cfg.max);
+          state.abstentionCutoffCustom = true;
+        }
+      }
     }
 
     const els = {
       themeBtn: document.getElementById('btn-theme-toggle'),
       copyLinkBtn: document.getElementById('btn-copy-link'),
+      qaReportBtn: document.getElementById('btn-qa-report'),
       exportCsvBtn: document.getElementById('btn-export-csv'),
       exportJsonBtn: document.getElementById('btn-export-json'),
 
@@ -1713,6 +2186,7 @@
         cohort: document.getElementById('tabpanel-cohort'),
         phantom: document.getElementById('tabpanel-phantom'),
         abdiff: document.getElementById('tabpanel-abdiff'),
+        auditor: document.getElementById('tabpanel-auditor'),
       },
       paramBtns: Array.from(document.querySelectorAll('[data-param]')),
       scenarioBtns: Array.from(document.querySelectorAll('[data-scenario]')),
@@ -1740,7 +2214,7 @@
       kpiShiftVal: document.getElementById('kpi-shift-val'),
       kpiShiftSub: document.getElementById('kpi-shift-sub'),
 
-      // Tab 1 canvases & meta
+      // Tab 1 canvases & Scan-Rescan
       logToggleBtn: document.getElementById('btn-toggle-log'),
       sampleReadout: document.getElementById('panel1-fit-readout'),
       p2Title: document.getElementById('p2-title'),
@@ -1752,8 +2226,16 @@
       canvasHist: document.getElementById('canvas-hist'),
       canvasCat: document.getElementById('canvas-caterpillar'),
       canvasWall: document.getElementById('canvas-wallmap'),
+      toggleRescanBtn: document.getElementById('btn-toggle-rescan'),
+      rescanPanel: document.getElementById('rescan-panel'),
+      rescanWcvBadge: document.getElementById('rescan-wcv-badge'),
+      rescanValRc: document.getElementById('rescan-val-rc'),
+      rescanValWidth: document.getElementById('rescan-val-width'),
+      rescanValRmse: document.getElementById('rescan-val-rmse'),
+      rescanValBias: document.getElementById('rescan-val-bias'),
+      canvasBlandAltman: document.getElementById('canvas-bland-altman'),
 
-      // Tab 2 phantom
+      // Tab 2 phantom + Tier 1–3 remediation + Abstention
       phantomRailBtn: document.getElementById('btn-phantom-rail-overlay'),
       recomputePhantomBtn: document.getElementById('btn-recompute-phantom'),
       exportPhantomGridBtn: document.getElementById('btn-export-phantom-grid'),
@@ -1761,6 +2243,21 @@
       phantomProgressLabel: document.getElementById('phantom-progress-label'),
       phantomProgress: document.getElementById('phantom-progress'),
       phantomRegionPills: document.getElementById('phantom-region-pills'),
+      tier3GateBanner: document.getElementById('tier3-gate-banner'),
+      btnTier3Enforce: document.getElementById('btn-tier3-enforce'),
+      btnTier1Mask: document.getElementById('btn-tier1-mask'),
+      tier2AdvisoryPill: document.getElementById('tier2-advisory-pill'),
+      ctrlPhantomSigma: document.getElementById('ctrl-phantom-sigma'),
+      valPhantomSigma: document.getElementById('val-phantom-sigma'),
+      btnRoiAverage: document.getElementById('btn-roi-average'),
+      btnAbstentionToggle: document.getElementById('btn-abstention-toggle'),
+      abstentionCutoffLabel: document.getElementById('abstention-cutoff-label'),
+      ctrlAbstentionCutoff: document.getElementById('ctrl-abstention-cutoff'),
+      valAbstentionCutoff: document.getElementById('val-abstention-cutoff'),
+      abstentionSummaryStrip: document.getElementById('abstention-summary-strip'),
+      tier1TableBody: document.getElementById('tier1-table-body'),
+      pm4Kicker: document.getElementById('pm4-kicker'),
+      pm4Title: document.getElementById('pm4-title'),
       canvasPmTrue: document.getElementById('canvas-pm-true'),
       canvasPmFit: document.getElementById('canvas-pm-fit'),
       canvasPmWidth: document.getElementById('canvas-pm-width'),
@@ -1786,7 +2283,41 @@
       applyOptExplorerBtn: document.getElementById('btn-apply-opt-explorer'),
       applyOptProtoBBtn: document.getElementById('btn-apply-opt-protob'),
 
-      // Python drawer & overlays
+      // Tab 4 Client-Side NIfTI & CSV Auditor
+      btnLoadSampleNifti: document.getElementById('btn-load-sample-nifti'),
+      niftiDropzone: document.getElementById('nifti-dropzone'),
+      niftiFileInput: document.getElementById('nifti-file-input'),
+      auditorBvalFile: document.getElementById('auditor-bval-file'),
+      auditorBvalInput: document.getElementById('auditor-bval-input'),
+      auditorNbBadge: document.getElementById('auditor-nb-badge'),
+      auditorBvalError: document.getElementById('auditor-bval-error'),
+      auditorMetaStatus: document.getElementById('auditor-meta-status'),
+      btnAuditorAutomask: document.getElementById('btn-auditor-automask'),
+      btnAuditorResetRoi: document.getElementById('btn-auditor-reset-roi'),
+      ctrlAuditorZ: document.getElementById('ctrl-auditor-z'),
+      valAuditorZ: document.getElementById('val-auditor-z'),
+      ctrlAuditorB: document.getElementById('ctrl-auditor-b'),
+      valAuditorB: document.getElementById('val-auditor-b'),
+      ctrlAuditorSigma: document.getElementById('ctrl-auditor-sigma'),
+      valAuditorSigma: document.getElementById('val-auditor-sigma'),
+      btnRunSliceAudit: document.getElementById('btn-run-slice-audit'),
+      btnExportAuditCsv: document.getElementById('btn-export-audit-csv'),
+      auditorRoiReadout: document.getElementById('auditor-roi-readout'),
+      auditorProgressWrap: document.getElementById('auditor-progress-wrap'),
+      auditorProgressLabel: document.getElementById('auditor-progress-label'),
+      auditorProgress: document.getElementById('auditor-progress'),
+      canvasNiftiPreview: document.getElementById('canvas-nifti-preview'),
+      auditorTierBanner: document.getElementById('auditor-tier-banner'),
+      canvasAudS0: document.getElementById('canvas-aud-s0'),
+      canvasAudD: document.getElementById('canvas-aud-d'),
+      canvasAudF: document.getElementById('canvas-aud-f'),
+      canvasAudDs: document.getElementById('canvas-aud-ds'),
+      canvasAuditorVoxel: document.getElementById('canvas-auditor-voxel'),
+      audVoxelCoords: document.getElementById('aud-voxel-coords'),
+      audVoxelParams: document.getElementById('aud-voxel-params'),
+      audVoxelRail: document.getElementById('aud-voxel-rail'),
+
+      // Python drawer, tooltips & Printable QA Report Dialog
       pythonSnippetCode: document.getElementById('python-snippet-code'),
       copyPythonBtn: document.getElementById('btn-copy-python'),
       formulaPopover: document.getElementById('formula-popover'),
@@ -1794,6 +2325,11 @@
       formulaPopEq: document.getElementById('formula-pop-eq'),
       formulaPopDesc: document.getElementById('formula-pop-desc'),
       hoverTooltip: document.getElementById('linked-hover-tooltip'),
+      qaDialog: document.getElementById('qa-report-dialog'),
+      qaDialogPreview: document.getElementById('qa-dialog-preview'),
+      qaPrintSheet: document.getElementById('qa-print-sheet'),
+      btnPrintQa: document.getElementById('btn-print-qa'),
+      btnCloseQa: document.getElementById('btn-close-qa'),
     };
 
     // Hit-test geometries cached from last Canvas paints
@@ -1801,15 +2337,17 @@
     let catHitGeometry = null;
     let wallHitGeometry = null;
     const phantomGeometries = {};
+    let auditorPreviewGeom = null;
+    const auditorMapGeoms = {};
 
     // ------------------------------------------------------------------------
     // Web Worker Bridge with Request-ID Superseding & Main-Thread Fallback
     // ------------------------------------------------------------------------
     let worker = null;
     let workerActive = false;
-    const reqSeq = { cohort: 0, phantom: 0, abdiff: 0, optimize: 0 };
-    const inFlight = { cohort: false, phantom: false, abdiff: false, optimize: false };
-    const pendingPayload = { cohort: null, phantom: null, abdiff: null, optimize: null };
+    const reqSeq = { cohort: 0, phantom: 0, abdiff: 0, optimize: 0, auditSlice: 0 };
+    const inFlight = { cohort: false, phantom: false, abdiff: false, optimize: false, auditSlice: false };
+    const pendingPayload = { cohort: null, phantom: null, abdiff: null, optimize: null, auditSlice: null };
 
     function serializeParams(extra = {}) {
       return {
@@ -1828,6 +2366,9 @@
         shift: state.shift,
         conformalMode: state.conformalMode,
         activeParam: state.activeParam,
+        rescan: state.rescan,
+        smoothSigmaPx: state.phantomSigma,
+        wholeRoiAverage: state.wholeRoiAverage,
         seed: state.seed,
         protocolAId: state.protocolAId,
         protocolBId: state.protocolBId,
@@ -1864,6 +2405,9 @@
       } else if (type === 'optimize') {
         const result = optimizeBScheduleDOptimal(payload);
         onOptimizerComputed(result);
+      } else if (type === 'auditSlice') {
+        const result = auditClinicalSlice(payload);
+        onAuditComputed(result);
       }
     }
 
@@ -1886,12 +2430,23 @@
             }
             return;
           }
+          if (msg.type === 'auditProgress') {
+            if (msg.reqId === reqSeq.auditSlice && els.auditorProgress && els.auditorProgressWrap) {
+              els.auditorProgressWrap.hidden = false;
+              els.auditorProgress.value = msg.progress;
+              if (els.auditorProgressLabel) {
+                els.auditorProgressLabel.textContent = `Auditing clinical slice (${msg.progress}%)…`;
+              }
+            }
+            return;
+          }
 
           const channelMap = {
             cohortResult: 'cohort',
             phantomResult: 'phantom',
             abdiffResult: 'abdiff',
             optimizeResult: 'optimize',
+            auditResult: 'auditSlice',
           };
           const ch = channelMap[msg.type];
           if (ch) {
@@ -1907,6 +2462,7 @@
             else if (ch === 'phantom') onPhantomComputed(msg.result);
             else if (ch === 'abdiff') onABComputed(msg.result);
             else if (ch === 'optimize') onOptimizerComputed(msg.result);
+            else if (ch === 'auditSlice') onAuditComputed(msg.result);
           }
         };
         worker.onerror = function () {
@@ -1916,6 +2472,7 @@
           inFlight.phantom = false;
           inFlight.abdiff = false;
           inFlight.optimize = false;
+          inFlight.auditSlice = false;
           dispatchCompute('cohort', serializeParams());
         };
         workerActive = true;
@@ -1928,8 +2485,7 @@
     // ------------------------------------------------------------------------
     // URL Query Sync & Theme Application
     // ------------------------------------------------------------------------
-    function syncUrlQuery() {
-      if (typeof window === 'undefined' || !window.history || !window.history.replaceState) return;
+    function buildSearchParams() {
       const p = new URLSearchParams();
       p.set('tab', state.activeTab);
       p.set('sched', state.scheduleId);
@@ -1949,7 +2505,21 @@
       p.set('reality', state.reality);
       p.set('tissue', state.tissuePreset);
       if (state.theme === 'light') p.set('theme', 'light');
-      const nextUrl = `${window.location.pathname}?${p.toString()}`;
+      if (state.rescan) p.set('rescan', '1');
+      if (state.tier1Mask) p.set('tier1', '1');
+      if (state.phantomSigma > 0) p.set('sigma', state.phantomSigma.toFixed(2));
+      if (state.wholeRoiAverage) p.set('roiavg', '1');
+      if (state.tier3Enforce) p.set('tier3', '1');
+      if (state.abstentionOn) p.set('abstain', '1');
+      if (state.abstentionOn || state.abstentionCutoffCustom) {
+        p.set('cutoff', String(state.abstentionCutoff));
+      }
+      return p;
+    }
+
+    function syncUrlQuery() {
+      if (typeof window === 'undefined' || !window.history || !window.history.replaceState) return;
+      const nextUrl = `${window.location.pathname}?${buildSearchParams().toString()}`;
       window.history.replaceState(null, '', nextUrl);
     }
 
@@ -2039,6 +2609,61 @@
       document.querySelectorAll('.js-param-sym').forEach((el) => {
         el.textContent = PARAM_META[state.activeParam].symbol;
       });
+
+      // Scan-Rescan & Tab 2 Remediation / Abstention sync
+      if (els.toggleRescanBtn) {
+        els.toggleRescanBtn.setAttribute('aria-expanded', state.rescan ? 'true' : 'false');
+        els.toggleRescanBtn.classList.toggle('is-active', state.rescan);
+        els.toggleRescanBtn.textContent = `Scan–Rescan Repeatability (Test–Retest): ${state.rescan ? 'ON' : 'OFF'}`;
+      }
+      if (els.rescanPanel) els.rescanPanel.hidden = !state.rescan;
+
+      if (els.btnTier1Mask) {
+        els.btnTier1Mask.setAttribute('aria-pressed', state.tier1Mask ? 'true' : 'false');
+        els.btnTier1Mask.classList.toggle('is-active', state.tier1Mask);
+        els.btnTier1Mask.textContent = `Apply Tier 1 Railing Mask (Exclude Bound-Pinned Voxels): ${state.tier1Mask ? 'ON' : 'OFF'}`;
+      }
+      if (els.ctrlPhantomSigma) els.ctrlPhantomSigma.value = state.phantomSigma.toFixed(2);
+      if (els.valPhantomSigma) els.valPhantomSigma.textContent = `${state.phantomSigma.toFixed(2)} px`;
+      if (els.btnRoiAverage) {
+        els.btnRoiAverage.setAttribute('aria-pressed', state.wholeRoiAverage ? 'true' : 'false');
+        els.btnRoiAverage.classList.toggle('is-active', state.wholeRoiAverage);
+        els.btnRoiAverage.textContent = `Whole-ROI Signal Averaging: ${state.wholeRoiAverage ? 'ON' : 'OFF'}`;
+      }
+      if (els.btnTier3Enforce) {
+        els.btnTier3Enforce.setAttribute('aria-pressed', state.tier3Enforce ? 'true' : 'false');
+        els.btnTier3Enforce.classList.toggle('is-active', state.tier3Enforce);
+        els.btnTier3Enforce.textContent = `Enforce Tier 3 Fallback: ${state.tier3Enforce ? 'ON' : 'OFF'}`;
+      }
+
+      const cutCfg = getCutoffConfig(state.activeParam);
+      state.abstentionCutoff = clamp(state.abstentionCutoff, cutCfg.min, cutCfg.max);
+      if (els.btnAbstentionToggle) {
+        els.btnAbstentionToggle.setAttribute('aria-pressed', state.abstentionOn ? 'true' : 'false');
+        els.btnAbstentionToggle.classList.toggle('is-active', state.abstentionOn);
+        els.btnAbstentionToggle.textContent = `Clinical Abstention Gate: ${state.abstentionOn ? 'ON' : 'OFF'}`;
+      }
+      if (els.abstentionCutoffLabel) els.abstentionCutoffLabel.textContent = cutCfg.label;
+      if (els.ctrlAbstentionCutoff) {
+        els.ctrlAbstentionCutoff.min = String(cutCfg.min);
+        els.ctrlAbstentionCutoff.max = String(cutCfg.max);
+        els.ctrlAbstentionCutoff.step = String(cutCfg.step);
+        els.ctrlAbstentionCutoff.value = String(state.abstentionCutoff);
+      }
+      if (els.valAbstentionCutoff) {
+        els.valAbstentionCutoff.textContent = `${Number(state.abstentionCutoff).toFixed(cutCfg.decimals)}${cutCfg.unit ? ' ' + cutCfg.unit : ''}`;
+      }
+      if (els.pm4Kicker) {
+        els.pm4Kicker.textContent = state.abstentionOn
+          ? 'Spatial Map 04 · Clinical Decision Gate'
+          : 'Spatial Map 04 · Empirical Validity';
+      }
+      if (els.pm4Title) {
+        els.pm4Title.textContent = state.abstentionOn
+          ? `Abstention Decision Map (c = ${Number(state.abstentionCutoff).toFixed(cutCfg.decimals)})`
+          : 'Coverage Hit / Miss Map';
+      }
+      if (els.abstentionSummaryStrip) els.abstentionSummaryStrip.hidden = !state.abstentionOn;
 
       const sched = resolveSchedule(state);
       if (els.scheduleDesc) {
@@ -2185,6 +2810,29 @@
       }
     }
 
+    function updateRescanPanel() {
+      if (!state.rescan || !state.lastResult || !state.lastResult.scanRescan) return;
+      const sr = state.lastResult.scanRescan[state.activeParam];
+      if (!sr) return;
+      const meta = PARAM_META[state.activeParam] || PARAM_META.Ds;
+      const dec = meta.decimals;
+      if (els.rescanWcvBadge) els.rescanWcvBadge.textContent = `wCV: ${sr.wCVPct.toFixed(1)}%`;
+      if (els.rescanValRc) {
+        els.rescanValRc.textContent = `±${sr.repeatabilityCoeff.toFixed(dec)} ${meta.unit}`.trim();
+      }
+      if (els.rescanValWidth) {
+        els.rescanValWidth.textContent = `${sr.meanConformalWidth.toFixed(dec)} ${meta.unit}`.trim();
+      }
+      if (els.rescanValRmse) {
+        els.rescanValRmse.textContent = `${sr.trueRMSE.toFixed(dec)} ${meta.unit}`.trim();
+      }
+      if (els.rescanValBias) {
+        const sign = sr.commonModeBias >= 0 ? '+' : '';
+        els.rescanValBias.textContent = `${sign}${sr.commonModeBias.toFixed(dec)} ${meta.unit}`.trim();
+      }
+      renderBlandAltmanPanel(els.canvasBlandAltman, sr, state.activeParam);
+    }
+
     function onCohortComputed(exp, wallMap, fromWorker) {
       state.lastResult = exp;
       state.lastWallMap = wallMap;
@@ -2218,6 +2866,9 @@
       );
       if (state.lastWallMap) {
         wallHitGeometry = renderWallMapPanel(els.canvasWall, state.lastWallMap, state);
+      }
+      if (state.rescan) {
+        updateRescanPanel();
       }
     }
 
@@ -2257,21 +2908,63 @@
       }
     }
 
+    function updatePhantomRemediationUI(ph) {
+      if (!ph || !ph.summary) return;
+      const sum = ph.summary;
+      if (els.tier2AdvisoryPill) {
+        els.tier2AdvisoryPill.classList.toggle('is-warn', Boolean(sum.tier2Triggered));
+        els.tier2AdvisoryPill.textContent = sum.tier2Triggered
+          ? `Tier 2 Advisory: ${sum.maxRegionRailingPct.toFixed(1)}% Peak ROI Railing (>30%) — Denoise Recommended`
+          : `Tier 2 Status: Nominal (${sum.maxRegionRailingPct.toFixed(1)}% Peak ≤30%)`;
+      }
+      if (els.tier3GateBanner) {
+        els.tier3GateBanner.hidden = !sum.tier3Triggered;
+      }
+      if (els.tier1TableBody && Array.isArray(sum.tier1Table)) {
+        els.tier1TableBody.innerHTML = sum.tier1Table
+          .map((row) => {
+            const unmBias = `${row.unmaskedBias_e3 >= 0 ? '+' : ''}${row.unmaskedBias_e3.toFixed(1)}`;
+            const mTxt =
+              row.tier1MedianDs_e3 !== null
+                ? `${row.tier1MedianDs_e3.toFixed(1)} (${row.tier1Bias_e3 >= 0 ? '+' : ''}${row.tier1Bias_e3.toFixed(1)})`
+                : `All Railed (Fallback D̂=${row.fallbackMedianD_e3.toFixed(2)}, f̂=${row.fallbackMedianF.toFixed(2)})`;
+            return `<tr><td>${row.label}</td><td>${row.railingDsPct.toFixed(1)}%</td><td>${row.trueMedianDs_e3.toFixed(1)}</td><td>${row.unmaskedMedianDs_e3.toFixed(1)} (${unmBias})</td><td>${mTxt}</td></tr>`;
+          })
+          .join('');
+      }
+    }
+
     function renderPhantomTab() {
       const ph = state.lastPhantom;
       if (!ph) return;
       const sel = { row: state.phantomRow, col: state.phantomCol };
+      const abstMetrics = state.abstentionOn
+        ? computeAbstentionMetrics(ph, state.activeParam, state.abstentionCutoff)
+        : null;
+
       phantomGeometries.pmTrue = renderSinglePhantomCanvas(
         els.canvasPmTrue, ph, 'true', state.activeParam, sel, false
       );
       phantomGeometries.pmFit = renderSinglePhantomCanvas(
-        els.canvasPmFit, ph, 'fit', state.activeParam, sel, state.phantomShowRailOverlay
+        els.canvasPmFit,
+        ph,
+        'fit',
+        state.activeParam,
+        sel,
+        state.phantomShowRailOverlay,
+        { tier1Mask: state.tier1Mask, tier3Enforce: state.tier3Enforce }
       );
       phantomGeometries.pmWidth = renderSinglePhantomCanvas(
         els.canvasPmWidth, ph, 'width', state.activeParam, sel, false
       );
       phantomGeometries.pmHit = renderSinglePhantomCanvas(
-        els.canvasPmHit, ph, 'hit', state.activeParam, sel, false
+        els.canvasPmHit,
+        ph,
+        'hit',
+        state.activeParam,
+        sel,
+        false,
+        { abstention: state.abstentionOn, abstMetrics }
       );
 
       // Update regional coverage pill for current activeParam
@@ -2284,6 +2977,21 @@
           `<span class="region-pill">Necrotic Core rail: ${reg.core.railingDsPct.toFixed(1)}%</span>`,
           `<span class="region-pill">Spatial Coverage (${PARAM_META[state.activeParam].symbol}): ${cov}%</span>`,
         ].join('');
+      }
+
+      updatePhantomRemediationUI(ph);
+
+      if (els.abstentionSummaryStrip) {
+        if (state.abstentionOn && abstMetrics) {
+          els.abstentionSummaryStrip.hidden = false;
+          els.abstentionSummaryStrip.innerHTML = [
+            `<span class="abstention-pill">Abstention Rate: <strong>${abstMetrics.abstentionRatePct.toFixed(1)}%</strong> (${abstMetrics.nAbstain}/${abstMetrics.nFg})</span>`,
+            `<span class="abstention-pill">Naive Point-Est Error: <strong>${abstMetrics.naiveErrorRatePct.toFixed(1)}%</strong></span>`,
+            `<span class="abstention-pill">Non-Abstained Selective Error: <strong>${abstMetrics.nonAbstainedErrorRatePct.toFixed(1)}%</strong></span>`,
+          ].join('');
+        } else {
+          els.abstentionSummaryStrip.hidden = true;
+        }
       }
 
       updatePhantomInspector();
@@ -2401,6 +3109,435 @@
       }
     }
 
+    function escapeHtml(s) {
+      return String(s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function parseAndValidateAuditorBValues(explicitText = null) {
+      const txt =
+        explicitText !== null
+          ? explicitText
+          : els.auditorBvalInput
+          ? els.auditorBvalInput.value
+          : state.auditorBValues.join(', ');
+      if (!NIfTI || !NIfTI.parseBValText) {
+        return { ok: true, bValues: state.auditorBValues };
+      }
+      const res = NIfTI.parseBValText(txt);
+      if (!res.ok) {
+        if (els.auditorBvalError) {
+          els.auditorBvalError.textContent = res.error;
+          els.auditorBvalError.hidden = false;
+        }
+        return res;
+      }
+      state.auditorBValues = res.bValues;
+      if (els.auditorNbBadge) els.auditorNbBadge.textContent = `${res.bValues.length} b-values`;
+
+      if (state.auditorVolume && res.bValues.length !== state.auditorVolume.header.nb) {
+        if (els.auditorBvalError) {
+          els.auditorBvalError.textContent = `Volume expects ${state.auditorVolume.header.nb} b-values, but ${res.bValues.length} entered.`;
+          els.auditorBvalError.hidden = false;
+        }
+        return { ok: false, error: 'b-value count mismatch with loaded volume.' };
+      }
+      if (els.auditorBvalError) els.auditorBvalError.hidden = true;
+      return res;
+    }
+
+    function computeSliceAutoMask(sliceObj) {
+      if (!sliceObj) return null;
+      if (state.auditorCustomFgMask && state.auditorCustomFgMask.length === sliceObj.nx * sliceObj.ny) {
+        return state.auditorCustomFgMask;
+      }
+      const nPix = sliceObj.nx * sliceObj.ny;
+      const mask = new Uint8Array(nPix);
+      const nb = sliceObj.nb;
+      if (!state.auditorAutoMask) {
+        mask.fill(1);
+        return mask;
+      }
+      const minBIdx = state.auditorBValues.indexOf(Math.min(...state.auditorBValues));
+      const b0Col = minBIdx >= 0 ? minBIdx : 0;
+      const vals = new Float32Array(nPix);
+      let sMax = 0;
+      for (let i = 0; i < nPix; i++) {
+        const v = Math.max(0, sliceObj.sliceSignals[i * nb + b0Col] || 0);
+        vals[i] = v;
+        if (v > sMax) sMax = v;
+      }
+      const sorted = Array.from(vals).sort((a, b) => a - b);
+      const p15 = sorted[Math.floor(0.15 * (sorted.length - 1))] || 0;
+      const thresh = Math.max(sMax * 0.1, p15 * 2.1, 1e-6);
+      for (let i = 0; i < nPix; i++) {
+        if (vals[i] >= thresh) mask[i] = 1;
+      }
+      return mask;
+    }
+
+    function renderAuditorPreview(dragBox = null) {
+      if (!state.auditorSlice || !els.canvasNiftiPreview) return;
+      const fgMask = computeSliceAutoMask(state.auditorSlice);
+      auditorPreviewGeom = renderClinicalPreviewCanvas(els.canvasNiftiPreview, {
+        nx: state.auditorSlice.nx,
+        ny: state.auditorSlice.ny,
+        nb: state.auditorSlice.nb,
+        sliceSignals: state.auditorSlice.sliceSignals,
+        bIdx: clamp(state.auditorBIdx, 0, Math.max(0, state.auditorSlice.nb - 1)),
+        fgMask,
+        autoMask: state.auditorAutoMask,
+        roiBox: state.auditorRoiBox,
+        dragBox,
+      });
+    }
+
+    function updateAuditorControls() {
+      const vol = state.auditorVolume;
+      if (!vol) return;
+      const nz = vol.header.nz || 1;
+      const nb = vol.header.nb || 1;
+      state.auditorZ = clamp(state.auditorZ, 0, nz - 1);
+      state.auditorBIdx = clamp(state.auditorBIdx, 0, nb - 1);
+
+      if (els.ctrlAuditorZ) {
+        els.ctrlAuditorZ.min = '0';
+        els.ctrlAuditorZ.max = String(Math.max(0, nz - 1));
+        els.ctrlAuditorZ.value = String(state.auditorZ);
+      }
+      if (els.valAuditorZ) els.valAuditorZ.textContent = `${state.auditorZ + 1} / ${nz}`;
+      if (els.ctrlAuditorB) {
+        els.ctrlAuditorB.min = '0';
+        els.ctrlAuditorB.max = String(Math.max(0, nb - 1));
+        els.ctrlAuditorB.value = String(state.auditorBIdx);
+      }
+      if (els.valAuditorB) {
+        const bv = state.auditorBValues[state.auditorBIdx];
+        els.valAuditorB.textContent = Number.isFinite(bv) ? `b = ${bv}` : `idx ${state.auditorBIdx}`;
+      }
+      if (els.ctrlAuditorSigma) els.ctrlAuditorSigma.value = state.auditorSigma.toFixed(2);
+      if (els.valAuditorSigma) els.valAuditorSigma.textContent = `${state.auditorSigma.toFixed(2)} px`;
+
+      if (els.btnAuditorAutomask) {
+        els.btnAuditorAutomask.setAttribute('aria-pressed', state.auditorAutoMask ? 'true' : 'false');
+        els.btnAuditorAutomask.classList.toggle('is-active', state.auditorAutoMask);
+        els.btnAuditorAutomask.textContent = `Auto-Mask Foreground: ${state.auditorAutoMask ? 'ON' : 'OFF'}`;
+      }
+      if (els.auditorRoiReadout) {
+        const rb = state.auditorRoiBox;
+        els.auditorRoiReadout.textContent = rb
+          ? `ROI: x=[${rb.x0}..${rb.x1}], y=[${rb.y0}..${rb.y1}]`
+          : 'ROI: Full slice foreground (drag rectangle on canvas to isolate lesion)';
+      }
+    }
+
+    function loadClinicalVolume(vol, fileName, isGzip, customFgMask = null, overrideBValues = null) {
+      if (!vol || !NIfTI) return;
+      state.auditorVolume = vol;
+      state.auditorFileName = fileName;
+      state.auditorIsGzip = Boolean(isGzip);
+      state.auditorCustomFgMask = customFgMask || null;
+      state.auditorRoiBox = null;
+      state.auditorZ = Math.floor((vol.header.nz || 1) / 2);
+      state.auditorBIdx = 0;
+
+      if (Array.isArray(overrideBValues) && overrideBValues.length === vol.header.nb) {
+        state.auditorBValues = overrideBValues.slice();
+        if (els.auditorBvalInput) {
+          els.auditorBvalInput.value = overrideBValues.join(', ');
+        }
+      }
+
+      const bRes = parseAndValidateAuditorBValues();
+      state.auditorSlice = NIfTI.extractSliceSignals(vol, state.auditorZ);
+      state.auditorRow = Math.floor(vol.header.ny / 2);
+      state.auditorCol = Math.floor(vol.header.nx / 2);
+
+      if (els.auditorMetaStatus) {
+        const h = vol.header;
+        els.auditorMetaStatus.textContent = `Loaded "${fileName}"${isGzip ? ' (gzip decompressed cleanly via native DecompressionStream)' : ''} · dims (${h.nx}×${h.ny}×${h.nz}×${h.nb}) · datatype ${h.datatype} · ${h.littleEndian ? 'LE' : 'BE'} · ${(h.descrip || '').trim()}`;
+      }
+
+      updateAuditorControls();
+      renderAuditorPreview();
+      if (bRes.ok) {
+        runSliceAudit();
+      }
+    }
+
+    function runSliceAudit() {
+      if (!state.auditorVolume || !NIfTI) return;
+      const bCheck = parseAndValidateAuditorBValues();
+      if (!bCheck.ok) return;
+
+      state.auditorSlice = NIfTI.extractSliceSignals(state.auditorVolume, state.auditorZ);
+      const fgMask = state.auditorCustomFgMask || computeSliceAutoMask(state.auditorSlice);
+      if (els.auditorProgressWrap) {
+        els.auditorProgressWrap.hidden = false;
+        if (els.auditorProgress) els.auditorProgress.value = 12;
+        if (els.auditorProgressLabel) els.auditorProgressLabel.textContent = 'Auditing clinical slice ROI…';
+      }
+
+      dispatchCompute('auditSlice', {
+        nx: state.auditorSlice.nx,
+        ny: state.auditorSlice.ny,
+        bValues: bCheck.bValues,
+        sliceSignals: state.auditorSlice.sliceSignals,
+        fgMask,
+        roiBox: state.auditorRoiBox,
+        estimator: state.estimator,
+        smoothSigmaPx: state.auditorSigma,
+        autoMask: !state.auditorCustomFgMask && state.auditorAutoMask,
+      });
+    }
+
+    function updateAuditorInspector() {
+      const aud = state.lastAudit;
+      if (!aud) return;
+      const idx = state.auditorRow * aud.nx + state.auditorCol;
+      if (!aud.auditedMask[idx]) {
+        if (els.audVoxelCoords) els.audVoxelCoords.textContent = `Pixel (r=${state.auditorRow}, c=${state.auditorCol}) — Masked out`;
+        return;
+      }
+      const d_e3 = aud.dMap[idx] * 1e3;
+      const ds_e3 = aud.dsMap[idx] * 1e3;
+      const fVal = aud.fMap[idx];
+      const s0Val = aud.s0Map[idx];
+      const rail = aud.railedMap[idx];
+      const railTxt = rail < 0 ? 'LOWER RAILED (D* ≈ 3)' : rail > 0 ? 'UPPER RAILED (D* ≈ 150)' : 'Interior Fit';
+
+      if (els.audVoxelCoords) {
+        els.audVoxelCoords.textContent = `Pixel (r=${state.auditorRow}, c=${state.auditorCol}) · S₀ = ${s0Val.toFixed(1)}`;
+      }
+      if (els.audVoxelParams) {
+        els.audVoxelParams.textContent = `D̂ = ${d_e3.toFixed(2)} · D̂* = ${ds_e3.toFixed(1)} ×10⁻³ · f̂ = ${fVal.toFixed(2)}`;
+      }
+      if (els.audVoxelRail) {
+        const unm = aud.summary.unmaskedMedians.Ds_e3;
+        const t1 = aud.summary.tier1Medians.Ds_e3;
+        const t1Txt = t1 !== null ? `${t1.toFixed(1)}` : 'N/A (All Railed)';
+        els.audVoxelRail.textContent = `${railTxt} · Slice Medians: Unmasked=${unm.toFixed(1)} vs Tier1=${t1Txt}`;
+      }
+      renderAuditorVoxelPlot(els.canvasAuditorVoxel, aud, state.auditorRow, state.auditorCol);
+    }
+
+    function renderAuditorMaps() {
+      const aud = state.lastAudit;
+      if (!aud) return;
+      const sel = { row: state.auditorRow, col: state.auditorCol };
+      auditorMapGeoms.s0 = renderClinicalParamCanvas(els.canvasAudS0, aud, 's0', sel);
+      auditorMapGeoms.d = renderClinicalParamCanvas(els.canvasAudD, aud, 'd', sel);
+      auditorMapGeoms.f = renderClinicalParamCanvas(els.canvasAudF, aud, 'f', sel);
+      auditorMapGeoms.ds = renderClinicalParamCanvas(els.canvasAudDs, aud, 'ds', sel);
+      updateAuditorInspector();
+    }
+
+    function onAuditComputed(audit) {
+      state.lastAudit = audit;
+      if (els.auditorProgressWrap) els.auditorProgressWrap.hidden = true;
+      if (els.btnExportAuditCsv) els.btnExportAuditCsv.disabled = false;
+
+      if (els.auditorTierBanner) {
+        const s = audit.summary;
+        els.auditorTierBanner.hidden = false;
+        els.auditorTierBanner.className = `auditor-tier-banner tier-${s.tierLevel}`;
+        const t1Str = s.tier1Medians.Ds_e3 !== null ? s.tier1Medians.Ds_e3.toFixed(1) : 'Suppressed';
+        els.auditorTierBanner.innerHTML = [
+          `<span><strong>${escapeHtml(s.tierLabel)}</strong> · ${s.nAudited} audited voxels · D* Railing: <strong>${s.railingPct.toFixed(1)}%</strong> (${s.railedCount}/${s.nAudited})</span>`,
+          `<span>Medians: D̂=${s.unmaskedMedians.D_e3.toFixed(2)} · f̂=${s.unmaskedMedians.f.toFixed(2)} · Unmasked D̂*=${s.unmaskedMedians.Ds_e3.toFixed(1)} vs Tier-1=${t1Str} (${audit.elapsedMs.toFixed(0)} ms)</span>`,
+        ].join('');
+      }
+
+      // Snap selected pixel to first audited interior/foreground pixel if needed
+      const curIdx = state.auditorRow * audit.nx + state.auditorCol;
+      if (!audit.auditedMask[curIdx]) {
+        for (let r = 0; r < audit.ny; r++) {
+          for (let c = 0; c < audit.nx; c++) {
+            if (audit.auditedMask[r * audit.nx + c]) {
+              state.auditorRow = r;
+              state.auditorCol = c;
+              r = 9999;
+              break;
+            }
+          }
+        }
+      }
+
+      if (state.activeTab === 'auditor') {
+        renderAuditorPreview();
+        renderAuditorMaps();
+      }
+    }
+
+    function captureQASnapshotDataURL() {
+      try {
+        if (state.lastPhantom && els.canvasPmFit && els.canvasPmFit.width > 0) {
+          return {
+            src: els.canvasPmFit.toDataURL('image/png'),
+            caption: `2D Phantom Fitted ${PARAM_META[state.activeParam].symbol} Map + Bound-Railed Speckle (σ_px=${state.phantomSigma.toFixed(2)})`,
+          };
+        }
+        const cw = els.canvasDecay && els.canvasDecay.width > 0 ? els.canvasDecay : null;
+        const ww = els.canvasWall && els.canvasWall.width > 0 ? els.canvasWall : null;
+        if (cw && ww) {
+          const out = document.createElement('canvas');
+          out.width = 960;
+          out.height = 310;
+          const ctx = out.getContext('2d');
+          ctx.fillStyle = state.theme === 'light' ? '#ffffff' : '#121b2d';
+          ctx.fillRect(0, 0, out.width, out.height);
+          ctx.drawImage(cw, 8, 8, 468, 294);
+          ctx.drawImage(ww, 484, 8, 468, 294);
+          return {
+            src: out.toDataURL('image/png'),
+            caption: 'Signal Decay & 2D Identifiability Wall Map (CRLB(D*) / D* = 0.50 Contour)',
+          };
+        }
+        if (cw) {
+          return {
+            src: cw.toDataURL('image/png'),
+            caption: 'IVIM Bi-Exponential Signal Decay Snapshot',
+          };
+        }
+      } catch (_) {
+        // Canvas taint/read fallback ignored safely
+      }
+      return null;
+    }
+
+    function buildProtocolQASheetHTML() {
+      const exp = state.lastResult;
+      const sched = exp ? exp.schedule : resolveSchedule(state);
+      const sRef = referenceSignal(sched, state.f);
+      const sigmaTrue = sRef / state.snr;
+      const noiseFloor = 2.0 * sigmaTrue;
+      const cleanSig = forwardSignal(sched, state.D_e3 * 1e-3, state.Ds_e3 * 1e-3, state.f);
+      const lowFloorBs = [];
+      for (let i = 0; i < sched.b.length; i++) {
+        if (cleanSig[i] < noiseFloor && !lowFloorBs.includes(sched.b[i])) {
+          lowFloorBs.push(sched.b[i]);
+        }
+      }
+
+      const bListStr = Array.from(sched.uniqueB || sched.b).join(', ');
+      const teListStr = sched.is2D && sched.uniqueTE ? `${Array.from(sched.uniqueTE).join(', ')} ms` : 'Single-Echo';
+      const nfBadge = lowFloorBs.length
+        ? `<div class="qa-nf-badge is-warn"><strong>NOISE-FLOOR WARNING (S(b) &lt; 2/SNR):</strong> Measurements at b = [${escapeHtml(lowFloorBs.join(', '))}] s/mm² fall below the ${noiseFloor.toFixed(3)} Rician noise floor at SNR ${state.snr}. High-b points suffer rectified Rician floor bias.</div>`
+        : `<div class="qa-nf-badge is-pass"><strong>NOISE-FLOOR AUDIT PASS:</strong> All ${sched.b.length} measurements satisfy S(b) &ge; 2/SNR (${noiseFloor.toFixed(3)}) at SNR ${state.snr}.</div>`;
+
+      const dsSum = exp ? exp.paramSummaries.Ds : null;
+      const actSum = exp ? exp.paramSummaries[state.activeParam] : null;
+      const confSum = actSum ? (state.conformalMode === 'adaptive' ? actSum.adaptive : actSum.constant) : null;
+      const crlbD = exp && Number.isFinite(exp.metrics.crlbD_e3) ? `±${exp.metrics.crlbD_e3.toFixed(3)} ×10⁻³` : '∞';
+      const crlbDs = exp && Number.isFinite(exp.metrics.crlbDs_e3) ? `±${exp.metrics.crlbDs_e3.toFixed(1)} ×10⁻³` : '∞';
+      const crlbF = exp && Number.isFinite(exp.metrics.crlbF) ? `±${exp.metrics.crlbF.toFixed(3)}` : '∞';
+      const tercileTxt = exp && Number.isFinite(exp.metrics.crlbTercileRatio) ? `${exp.metrics.crlbTercileRatio.toFixed(2)}× tercile` : 'Non-identifiable';
+
+      const railPct = dsSum ? dsSum.railingPct : 0;
+      const peakRegRail = state.lastPhantom ? state.lastPhantom.summary.maxRegionRailingPct : railPct;
+      const tierBadge =
+        Math.max(railPct, peakRegRail) > 50
+          ? 'TIER 3 GATE (>50% Railing — Suppress Voxel D*)'
+          : Math.max(railPct, peakRegRail) > 30
+          ? 'TIER 2 ADVISORY (>30% Railing — Pre-Fit Denoising Advised)'
+          : 'TIER 1 NOMINAL (≤30% Railing — Masking Sufficient)';
+
+      const sm = exp ? exp.shiftMonitor : null;
+      const shiftTxt = sm ? `${sm.status} (KS=${sm.ksStat.toFixed(2)}, Δrail=${sm.railDeltaPct.toFixed(0)}%)` : '—';
+      const naiveCov = actSum ? `${actSum.naiveCoveragePct.toFixed(1)}%` : '—';
+      const confCov = confSum ? `${confSum.coveragePct.toFixed(1)}%` : '—';
+      const widthTxt = confSum ? `${confSum.meanWidthScaled.toFixed(PARAM_META[state.activeParam].decimals)} ${PARAM_META[state.activeParam].unit}` : '—';
+
+      const permalink = `https://demo.averynik.org/?${buildSearchParams().toString()}`;
+      const qrSvg = QRGen && QRGen.toSVGString
+        ? QRGen.toSVGString(permalink, { sizePx: 112, quietZone: 3, fg: '#121b2d', bg: '#ffffff' })
+        : '';
+      const snap = captureQASnapshotDataURL();
+      const snapHtml = snap
+        ? `<div class="qa-sheet-snapshot"><img src="${snap.src}" alt="Active quantitative MRI diagnostic snapshot" /><div class="qa-snapshot-cap">${escapeHtml(snap.caption)}</div></div>`
+        : '';
+      const presetLabel = TISSUE_PRESETS[state.tissuePreset] ? TISSUE_PRESETS[state.tissuePreset].label : 'Custom Tissue';
+      const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+
+      return `
+        <div class="qa-sheet-card">
+          <div class="qa-sheet-head">
+            <div>
+              <div class="qa-sheet-kicker">IVIM UQ Explorer v4 · Quantitative MRI Protocol Sign-Off</div>
+              <h2 class="qa-sheet-title">IVIM Protocol Quality-Assurance Summary</h2>
+            </div>
+            <div class="qa-sheet-meta">
+              <div>Generated: ${escapeHtml(stamp)}</div>
+              <div>Preset: ${escapeHtml(presetLabel)} · Est: ${escapeHtml(state.estimator)} · Conformal: ${escapeHtml(state.conformalMode)}</div>
+              <div>Reality: ${escapeHtml(state.reality)} · Target 1−α: ${(state.coverage * 100).toFixed(0)}% · Seed #${state.seed}</div>
+            </div>
+          </div>
+
+          ${nfBadge}
+
+          <table class="qa-sheet-table">
+            <thead>
+              <tr>
+                <th>Protocol / Audit Metric</th>
+                <th>Observed Value</th>
+                <th>Clinical Physics Assessment</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Acquisition Schedule (${sched.b.length} meas.)</td>
+                <td>b = [${escapeHtml(bListStr)}] s/mm²</td>
+                <td>Echo Time Regime: ${escapeHtml(teListStr)} · SNR = ${state.snr}</td>
+              </tr>
+              <tr>
+                <td>Exact 3×3 Fisher–CRLB (D, D*, f)</td>
+                <td>D: ${crlbD} · D*: ${crlbDs} · f: ${crlbF}</td>
+                <td>CRLB(D*) / Tercile Width: ${escapeHtml(tercileTxt)}</td>
+              </tr>
+              <tr>
+                <td>Cohort D* Boundary-Railing &amp; QC Gate</td>
+                <td>${railPct.toFixed(1)}% Cohort (${peakRegRail.toFixed(1)}% Peak ROI)</td>
+                <td><strong>${escapeHtml(tierBadge)}</strong></td>
+              </tr>
+              <tr>
+                <td>Calibration &amp; Deployment Validity (${PARAM_META[state.activeParam].symbol})</td>
+                <td>Naive ${naiveCov} vs Conformal ${confCov} (Width: ${escapeHtml(widthTxt)})</td>
+                <td>Shift Monitor: ${escapeHtml(shiftTxt)}</td>
+              </tr>
+            </tbody>
+          </table>
+
+          ${snapHtml}
+
+          <div class="qa-sheet-footer">
+            <div class="qa-url-block">
+              <div class="qa-url-label">Reproducible Protocol Permalink (Scan QR or Open URL to Hydrate Full State)</div>
+              <div class="qa-url-text">${escapeHtml(permalink)}</div>
+            </div>
+            <div class="qa-qr-box" aria-label="Offline QR code for reproducible scenario permalink">${qrSvg}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function populateQASheet() {
+      const html = buildProtocolQASheetHTML();
+      if (els.qaDialogPreview) els.qaDialogPreview.innerHTML = html;
+      if (els.qaPrintSheet) els.qaPrintSheet.innerHTML = html;
+    }
+
+    function openQADialog() {
+      populateQASheet();
+      if (els.qaDialog && typeof els.qaDialog.showModal === 'function') {
+        if (!els.qaDialog.open) els.qaDialog.showModal();
+      } else {
+        window.print();
+      }
+    }
+
     function renderActiveTabCanvases() {
       if (state.activeTab === 'cohort') {
         renderCohortCanvases();
@@ -2409,6 +3546,9 @@
       } else if (state.activeTab === 'abdiff') {
         if (state.lastAB) renderABBarsPanel(els.canvasAbBars, state.lastAB);
         if (state.lastOpt) renderBRulerPanel(els.canvasBRuler, state.lastOpt);
+      } else if (state.activeTab === 'auditor') {
+        renderAuditorPreview();
+        renderAuditorMaps();
       }
     }
 
@@ -2556,7 +3696,12 @@
     // Parameter Switcher (D* | f | D)
     els.paramBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.activeParam = btn.getAttribute('data-param');
+        const nextParam = btn.getAttribute('data-param');
+        if (nextParam !== state.activeParam) {
+          state.activeParam = nextParam;
+          state.abstentionCutoff = getCutoffConfig(nextParam).def;
+          state.abstentionCutoffCustom = false;
+        }
         syncControlsFromState();
         syncUrlQuery();
         if (state.lastResult) updateKPIsAndText(state.lastResult, workerActive);
@@ -2591,7 +3736,7 @@
 
     // Workbench Tabs
     function switchTab(nextTab) {
-      if (!['cohort', 'phantom', 'abdiff'].includes(nextTab)) return;
+      if (!['cohort', 'phantom', 'abdiff', 'auditor'].includes(nextTab)) return;
       state.activeTab = nextTab;
       syncControlsFromState();
       syncUrlQuery();
@@ -2605,6 +3750,11 @@
       } else if (nextTab === 'abdiff') {
         dispatchCompute('abdiff', serializeParams());
         dispatchCompute('optimize', serializeParams());
+      } else if (nextTab === 'auditor') {
+        requestAnimationFrame(() => {
+          renderAuditorPreview();
+          renderAuditorMaps();
+        });
       } else {
         requestAnimationFrame(renderCohortCanvases);
       }
@@ -2792,8 +3942,22 @@
       });
     }
 
+    // Tab 1: Scan-Rescan Repeatability Toggle
+    if (els.toggleRescanBtn) {
+      els.toggleRescanBtn.addEventListener('click', () => {
+        state.rescan = !state.rescan;
+        syncControlsFromState();
+        syncUrlQuery();
+        if (state.rescan && (!state.lastResult || !state.lastResult.scanRescan)) {
+          dispatchCompute('cohort', serializeParams());
+        } else {
+          renderCohortCanvases();
+        }
+      });
+    }
+
     // ------------------------------------------------------------------------
-    // Tab 2: Phantom Controls & Synchronized Click-to-Inspect
+    // Tab 2: Phantom Controls, Tier 1–3 Remediation, Abstention & Click-to-Inspect
     // ------------------------------------------------------------------------
     if (els.phantomRailBtn) {
       els.phantomRailBtn.addEventListener('click', () => {
@@ -2809,6 +3973,67 @@
       els.recomputePhantomBtn.addEventListener('click', () => {
         if (els.phantomProgressWrap) els.phantomProgressWrap.hidden = false;
         dispatchCompute('phantom', serializeParams());
+      });
+    }
+
+    if (els.btnTier1Mask) {
+      els.btnTier1Mask.addEventListener('click', () => {
+        state.tier1Mask = !state.tier1Mask;
+        syncControlsFromState();
+        syncUrlQuery();
+        renderPhantomTab();
+      });
+    }
+
+    if (els.btnTier3Enforce) {
+      els.btnTier3Enforce.addEventListener('click', () => {
+        state.tier3Enforce = !state.tier3Enforce;
+        syncControlsFromState();
+        syncUrlQuery();
+        renderPhantomTab();
+      });
+    }
+
+    if (els.ctrlPhantomSigma) {
+      els.ctrlPhantomSigma.addEventListener('input', () => {
+        state.phantomSigma = clamp(parseFloat(els.ctrlPhantomSigma.value) || 0, 0, 2);
+        syncControlsFromState();
+        syncUrlQuery();
+        if (els.phantomProgressWrap) els.phantomProgressWrap.hidden = false;
+        dispatchCompute('phantom', serializeParams());
+      });
+    }
+
+    if (els.btnRoiAverage) {
+      els.btnRoiAverage.addEventListener('click', () => {
+        state.wholeRoiAverage = !state.wholeRoiAverage;
+        syncControlsFromState();
+        syncUrlQuery();
+        if (els.phantomProgressWrap) els.phantomProgressWrap.hidden = false;
+        dispatchCompute('phantom', serializeParams());
+      });
+    }
+
+    if (els.btnAbstentionToggle) {
+      els.btnAbstentionToggle.addEventListener('click', () => {
+        state.abstentionOn = !state.abstentionOn;
+        syncControlsFromState();
+        syncUrlQuery();
+        renderPhantomTab();
+      });
+    }
+
+    if (els.ctrlAbstentionCutoff) {
+      els.ctrlAbstentionCutoff.addEventListener('input', () => {
+        const cfg = getCutoffConfig(state.activeParam);
+        const val = parseFloat(els.ctrlAbstentionCutoff.value);
+        if (Number.isFinite(val)) {
+          state.abstentionCutoff = clamp(val, cfg.min, cfg.max);
+          state.abstentionCutoffCustom = true;
+          syncControlsFromState();
+          syncUrlQuery();
+          renderPhantomTab();
+        }
       });
     }
 
@@ -3174,18 +4399,283 @@
       });
     }
 
+    // ------------------------------------------------------------------------
+    // Tab 4: Zero-Upload Client-Side NIfTI & Batch CSV Auditor Listeners
+    // ------------------------------------------------------------------------
+    async function handleAuditorFiles(files) {
+      if (!files || !files.length || !NIfTI) return;
+      const arr = Array.from(files);
+      const bvalFile = arr.find((f) => /\.bvals?$/i.test(f.name));
+      const csvFile = arr.find((f) => /\.csv$/i.test(f.name));
+      const niiFile = arr.find((f) => /\.nii(\.gz)?$/i.test(f.name) || /\.gz$/i.test(f.name));
+      let bValsFromFile = null;
+
+      try {
+        if (bvalFile) {
+          const bTxt = await bvalFile.text();
+          if (els.auditorBvalInput) els.auditorBvalInput.value = bTxt.trim();
+          const p = parseAndValidateAuditorBValues(bTxt.trim());
+          if (p.ok) bValsFromFile = p.bValues;
+        }
+
+        if (niiFile) {
+          const buf = await niiFile.arrayBuffer();
+          const isGz = NIfTI.isGzipBuffer(buf);
+          const vol = await NIfTI.parseNIfTIFile(buf);
+          if (!bValsFromFile && vol.header.nb !== state.auditorBValues.length) {
+            if (els.auditorBvalError) {
+              els.auditorBvalError.textContent = `Volume has ${vol.header.nb} b-volumes; update b-values box or load a matching .bval file, then click Run Local IVIM + Railing Audit.`;
+              els.auditorBvalError.hidden = false;
+            }
+          }
+          loadClinicalVolume(vol, niiFile.name, isGz, null, bValsFromFile);
+        } else if (csvFile) {
+          const bCheck = parseAndValidateAuditorBValues();
+          if (!bCheck.ok) return;
+          const csvTxt = await csvFile.text();
+          const csvParsed = NIfTI.parseBatchVoxelCSV(csvTxt, bCheck.bValues.length);
+          loadClinicalVolume(csvParsed.volume, csvFile.name, false, csvParsed.fgMask, bCheck.bValues);
+        }
+      } catch (err) {
+        if (els.auditorMetaStatus) {
+          els.auditorMetaStatus.textContent = `Error reading local file: ${err && err.message ? err.message : String(err)}`;
+        }
+      }
+    }
+
+    if (els.btnLoadSampleNifti) {
+      els.btnLoadSampleNifti.addEventListener('click', async () => {
+        if (!NIfTI) return;
+        try {
+          const sample = NIfTI.buildSyntheticSample4DNIfTI(20260616);
+          const vol = await NIfTI.parseNIfTIFile(sample.buffer);
+          loadClinicalVolume(vol, 'synthetic_abdominal_4d.nii', false, null, sample.bValues);
+        } catch (err) {
+          if (els.auditorMetaStatus) {
+            els.auditorMetaStatus.textContent = `Sample build error: ${err && err.message ? err.message : String(err)}`;
+          }
+        }
+      });
+    }
+
+    if (els.niftiFileInput) {
+      els.niftiFileInput.addEventListener('change', (ev) => {
+        if (ev.target && ev.target.files) handleAuditorFiles(ev.target.files);
+      });
+    }
+    if (els.auditorBvalFile) {
+      els.auditorBvalFile.addEventListener('change', (ev) => {
+        if (ev.target && ev.target.files) handleAuditorFiles(ev.target.files);
+      });
+    }
+    if (els.niftiDropzone) {
+      ['dragenter', 'dragover'].forEach((t) => {
+        els.niftiDropzone.addEventListener(t, (ev) => {
+          ev.preventDefault();
+          els.niftiDropzone.classList.add('is-dragover');
+        });
+      });
+      ['dragleave', 'drop'].forEach((t) => {
+        els.niftiDropzone.addEventListener(t, (ev) => {
+          ev.preventDefault();
+          els.niftiDropzone.classList.remove('is-dragover');
+        });
+      });
+      els.niftiDropzone.addEventListener('drop', (ev) => {
+        if (ev.dataTransfer && ev.dataTransfer.files) handleAuditorFiles(ev.dataTransfer.files);
+      });
+    }
+
+    if (els.auditorBvalInput) {
+      els.auditorBvalInput.addEventListener('change', () => parseAndValidateAuditorBValues());
+    }
+    if (els.ctrlAuditorZ) {
+      els.ctrlAuditorZ.addEventListener('input', () => {
+        state.auditorZ = parseInt(els.ctrlAuditorZ.value, 10) || 0;
+        if (state.auditorVolume && NIfTI) {
+          state.auditorSlice = NIfTI.extractSliceSignals(state.auditorVolume, state.auditorZ);
+        }
+        updateAuditorControls();
+        renderAuditorPreview();
+      });
+    }
+    if (els.ctrlAuditorB) {
+      els.ctrlAuditorB.addEventListener('input', () => {
+        state.auditorBIdx = parseInt(els.ctrlAuditorB.value, 10) || 0;
+        updateAuditorControls();
+        renderAuditorPreview();
+      });
+    }
+    if (els.ctrlAuditorSigma) {
+      els.ctrlAuditorSigma.addEventListener('input', () => {
+        state.auditorSigma = clamp(parseFloat(els.ctrlAuditorSigma.value) || 0, 0, 2);
+        updateAuditorControls();
+      });
+    }
+    if (els.btnAuditorAutomask) {
+      els.btnAuditorAutomask.addEventListener('click', () => {
+        state.auditorAutoMask = !state.auditorAutoMask;
+        updateAuditorControls();
+        renderAuditorPreview();
+      });
+    }
+    if (els.btnAuditorResetRoi) {
+      els.btnAuditorResetRoi.addEventListener('click', () => {
+        state.auditorRoiBox = null;
+        updateAuditorControls();
+        renderAuditorPreview();
+      });
+    }
+    if (els.btnRunSliceAudit) {
+      els.btnRunSliceAudit.addEventListener('click', runSliceAudit);
+    }
+    if (els.btnExportAuditCsv) {
+      els.btnExportAuditCsv.addEventListener('click', () => {
+        const aud = state.lastAudit;
+        if (!aud) return;
+        const lines = [
+          `# IVIM UQ Explorer v4 Clinical Slice Audit (${state.auditorFileName || 'clinical'})`,
+          `# z=${state.auditorZ},estimator=${aud.estimator},smoothSigmaPx=${aud.smoothSigmaPx},railingPct=${aud.summary.railingPct.toFixed(2)}`,
+          'row,col,s0,D_e3,Ds_e3,f,railed_Ds',
+        ];
+        for (let r = 0; r < aud.ny; r++) {
+          for (let c = 0; c < aud.nx; c++) {
+            const idx = r * aud.nx + c;
+            if (!aud.auditedMask[idx]) continue;
+            lines.push(
+              [
+                r,
+                c,
+                aud.s0Map[idx].toFixed(2),
+                (aud.dMap[idx] * 1e3).toFixed(4),
+                (aud.dsMap[idx] * 1e3).toFixed(3),
+                aud.fMap[idx].toFixed(4),
+                aud.railedMap[idx],
+              ].join(',')
+            );
+          }
+        }
+        triggerDownload(
+          new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' }),
+          'ivim_clinical_slice_audit.csv'
+        );
+      });
+    }
+
+    // Rectangular ROI Drag Selector on #canvas-nifti-preview
+    if (els.canvasNiftiPreview) {
+      let dragStartPt = null;
+      const canvasPtToVoxel = (ev) => {
+        if (!auditorPreviewGeom) return null;
+        const rect = els.canvasNiftiPreview.getBoundingClientRect();
+        const x = ev.clientX - rect.left;
+        const y = ev.clientY - rect.top;
+        const { x0, y0, size, nx, ny } = auditorPreviewGeom;
+        const col = clamp(Math.floor(((x - x0) / size) * nx), 0, nx - 1);
+        const row = clamp(Math.floor(((y - y0) / size) * ny), 0, ny - 1);
+        return { col, row };
+      };
+      els.canvasNiftiPreview.addEventListener('pointerdown', (ev) => {
+        const pt = canvasPtToVoxel(ev);
+        if (!pt) return;
+        dragStartPt = pt;
+        if (els.canvasNiftiPreview.setPointerCapture) {
+          try { els.canvasNiftiPreview.setPointerCapture(ev.pointerId); } catch (_) {}
+        }
+      });
+      els.canvasNiftiPreview.addEventListener('pointermove', (ev) => {
+        if (!dragStartPt) return;
+        const pt = canvasPtToVoxel(ev);
+        if (!pt) return;
+        renderAuditorPreview({
+          x0: Math.min(dragStartPt.col, pt.col),
+          y0: Math.min(dragStartPt.row, pt.row),
+          x1: Math.max(dragStartPt.col, pt.col),
+          y1: Math.max(dragStartPt.row, pt.row),
+        });
+      });
+      const finishRoiDrag = (ev) => {
+        if (!dragStartPt) return;
+        const pt = canvasPtToVoxel(ev) || dragStartPt;
+        const x0 = Math.min(dragStartPt.col, pt.col);
+        const y0 = Math.min(dragStartPt.row, pt.row);
+        const x1 = Math.max(dragStartPt.col, pt.col);
+        const y1 = Math.max(dragStartPt.row, pt.row);
+        dragStartPt = null;
+        if (x1 - x0 >= 1 && y1 - y0 >= 1) {
+          state.auditorRoiBox = { x0, y0, x1, y1 };
+        }
+        updateAuditorControls();
+        renderAuditorPreview();
+      };
+      els.canvasNiftiPreview.addEventListener('pointerup', finishRoiDrag);
+      els.canvasNiftiPreview.addEventListener('pointercancel', finishRoiDrag);
+    }
+
+    function bindAuditorMapClick(cvs, mapKey) {
+      if (!cvs) return;
+      cvs.addEventListener('click', (ev) => {
+        const g = auditorMapGeoms[mapKey];
+        const aud = state.lastAudit;
+        if (!g || !aud) return;
+        const rect = cvs.getBoundingClientRect();
+        const x = ev.clientX - rect.left;
+        const y = ev.clientY - rect.top;
+        if (x < g.x0 || x > g.x0 + g.size || y < g.y0 || y > g.y0 + g.size) return;
+        const col = clamp(Math.floor(((x - g.x0) / g.size) * g.nx), 0, g.nx - 1);
+        const row = clamp(Math.floor(((y - g.y0) / g.size) * g.ny), 0, g.ny - 1);
+        if (!aud.auditedMask[row * g.nx + col]) return;
+        state.auditorRow = row;
+        state.auditorCol = col;
+        renderAuditorMaps();
+      });
+    }
+    bindAuditorMapClick(els.canvasAudS0, 's0');
+    bindAuditorMapClick(els.canvasAudD, 'd');
+    bindAuditorMapClick(els.canvasAudF, 'f');
+    bindAuditorMapClick(els.canvasAudDs, 'ds');
+
+    // Printable Protocol QA Report Dialog & BeforePrint Hook
+    if (els.qaReportBtn) {
+      els.qaReportBtn.addEventListener('click', openQADialog);
+    }
+    if (els.btnCloseQa && els.qaDialog) {
+      els.btnCloseQa.addEventListener('click', () => els.qaDialog.close());
+    }
+    if (els.btnPrintQa) {
+      els.btnPrintQa.addEventListener('click', () => {
+        populateQASheet();
+        window.print();
+      });
+    }
+    if (els.qaDialog) {
+      els.qaDialog.addEventListener('click', (ev) => {
+        if (ev.target === els.qaDialog && !('closedBy' in HTMLDialogElement.prototype)) {
+          els.qaDialog.close();
+        }
+      });
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeprint', populateQASheet);
+    }
+
     // Per-panel 2x DPR PNG buttons
     const pngMap = {
       decay: () => [els.canvasDecay, 'Bi-Exponential Signal Decay S(b)', 'ivim_decay.png'],
       hist: () => [els.canvasHist, `Cohort ${PARAM_META[state.activeParam].hatSymbol} & Railing Walls`, 'ivim_distribution.png'],
       caterpillar: () => [els.canvasCat, `Naive vs. Conformal Intervals (${PARAM_META[state.activeParam].symbol})`, 'ivim_caterpillar.png'],
       wallmap: () => [els.canvasWall, '2D Identifiability Wall Map CRLB(D*) / D*', 'ivim_wall_map.png'],
+      blandAltman: () => [els.canvasBlandAltman, `Scan–Rescan Bland–Altman Repeatability (${PARAM_META[state.activeParam].symbol})`, 'ivim_bland_altman.png'],
       pmTrue: () => [els.canvasPmTrue, `Phantom Ground Truth (${PARAM_META[state.activeParam].symbol})`, 'phantom_truth.png'],
       pmFit: () => [els.canvasPmFit, `Phantom Fitted Estimate (${PARAM_META[state.activeParam].symbol})`, 'phantom_fit.png'],
       pmWidth: () => [els.canvasPmWidth, `Phantom Conformal Width (${PARAM_META[state.activeParam].symbol})`, 'phantom_width.png'],
-      pmHit: () => [els.canvasPmHit, `Phantom Coverage Hit/Miss (${PARAM_META[state.activeParam].symbol})`, 'phantom_coverage.png'],
+      pmHit: () => [els.canvasPmHit, state.abstentionOn ? `Clinical Abstention Gate (${PARAM_META[state.activeParam].symbol})` : `Phantom Coverage Hit/Miss (${PARAM_META[state.activeParam].symbol})`, 'phantom_coverage.png'],
       abBars: () => [els.canvasAbBars, 'A/B Protocol Diagnostic Comparison', 'ivim_ab_diff.png'],
       bRuler: () => [els.canvasBRuler, 'Noise-Floor Greedy D-Optimal b-Value Ruler', 'ivim_d_optimal_ruler.png'],
+      audS0: () => [els.canvasAudS0, 'Clinical Slice Baseline Signal S0', 'clinical_audit_s0.png'],
+      audD: () => [els.canvasAudD, 'Clinical Slice Diffusivity D', 'clinical_audit_d.png'],
+      audF: () => [els.canvasAudF, 'Clinical Slice Perfusion Fraction f', 'clinical_audit_f.png'],
+      audDs: () => [els.canvasAudDs, 'Clinical Slice Pseudo-Diffusion D* + Railing', 'clinical_audit_dstar.png'],
     };
 
     document.querySelectorAll('[data-export-png]').forEach((btn) => {
@@ -3261,7 +4751,11 @@
     computeIdentifiabilityWallMap,
     PHANTOM_SIZE,
     PHANTOM_REGION_NAMES,
+    medianOf,
+    smoothSlice2DGaussian,
     runPhantomExperiment,
+    computeAbstentionMetrics,
+    auditClinicalSlice,
     runABProtocolComparison,
     optimizeBScheduleDOptimal,
     parseAndFitUserVoxel,

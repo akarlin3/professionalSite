@@ -1415,6 +1415,567 @@ input[type="range"]::-moz-range-thumb {
   border-bottom-color: var(--gold-bright);
 }
 
+/* ── v4 Topbar Highlight, Scan–Rescan Repeatability & Remediation ────────── */
+.nav-pill-gold {
+  border-color: var(--gold-border-hi);
+  background: var(--gold-surface);
+  color: var(--gold-pale);
+}
+
+.nav-pill-gold:hover {
+  background: var(--gold-surface-2);
+  color: var(--ink);
+}
+
+.rescan-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.9rem;
+  margin-top: 0.72rem;
+  padding: 0.62rem 0.85rem;
+  background: var(--surface-panel);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+.rescan-bar-hint {
+  font-size: 0.71rem;
+  color: var(--ink-3);
+}
+
+.rescan-panel {
+  margin-top: 0.68rem;
+}
+
+.rescan-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.6rem;
+}
+
+.rescan-stat {
+  background: var(--surface-inset);
+  border: 1px solid var(--rule-slate);
+  border-radius: 4px;
+  padding: 0.48rem 0.68rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+}
+
+.rescan-stat-k {
+  font-family: var(--mono);
+  font-size: 0.63rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.rescan-stat-v {
+  font-family: var(--mono);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.rescan-callout {
+  margin: 0 0 0.62rem;
+  font-size: 0.76rem;
+  color: var(--ink-2);
+  padding: 0.45rem 0.65rem;
+  border-left: 2px solid var(--gold);
+  background: var(--gold-surface);
+  border-radius: 0 4px 4px 0;
+}
+
+.canvas-wrap-rescan {
+  height: 250px;
+}
+
+/* ── Tab 2: Clinical Remediation (Tier 1–3) & Abstention Gate ─────────────── */
+.remediation-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin: 0.68rem 0 0.82rem;
+  padding: 0.78rem 0.92rem;
+  background: var(--surface-panel);
+  border: 1px solid var(--rule-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-card);
+}
+
+.tier3-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.56rem 0.78rem;
+  border-radius: 4px;
+  background: rgba(251, 113, 133, 0.14);
+  border: 1px solid rgba(251, 113, 133, 0.65);
+  color: var(--coral);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+:root[data-theme="light"] .tier3-banner {
+  background: #fff1f2;
+  color: #9f1239;
+  border-color: #f43f5e;
+}
+
+.remediation-controls-row,
+.abstention-controls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem 0.85rem;
+}
+
+.tier2-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 0.69rem;
+  border: 1px solid var(--rule-slate);
+  background: var(--surface-inset);
+  color: var(--teal);
+}
+
+.tier2-pill.is-warn {
+  border-color: rgba(245, 158, 11, 0.62);
+  background: rgba(245, 158, 11, 0.14);
+  color: var(--amber);
+}
+
+.inline-ctrl {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  font-family: var(--mono);
+  font-size: 0.71rem;
+  color: var(--ink-2);
+}
+
+.inline-ctrl input[type="range"] {
+  width: 96px;
+  accent-color: var(--gold);
+}
+
+.abstention-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.75rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--ink-2);
+}
+
+.abstention-pill {
+  padding: 0.22rem 0.55rem;
+  border-radius: 4px;
+  background: var(--surface-inset);
+  border: 1px solid var(--rule-slate);
+}
+
+.table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.remediation-table th,
+.remediation-table td {
+  white-space: nowrap;
+}
+
+/* ── Tab 4: Zero-Upload Client-Side NIfTI & CSV Auditor ───────────────────── */
+.auditor-trust-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.72rem 0.95rem;
+  margin-bottom: 0.85rem;
+  background: var(--surface-panel);
+  border: 1px solid rgba(45, 212, 191, 0.45);
+  border-radius: 6px;
+}
+
+.auditor-trust-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  font-size: 0.8rem;
+  color: var(--ink);
+}
+
+.trust-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-top: 0.35rem;
+  flex-shrink: 0;
+  background: var(--emerald);
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+}
+
+.auditor-trust-sub {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--ink-3);
+  margin-top: 0.14rem;
+}
+
+.auditor-setup-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 0.85rem;
+  margin-bottom: 0.85rem;
+}
+
+.nifti-dropzone {
+  padding: 0.95rem;
+  border: 1.5px dashed var(--gold-border-hi);
+  border-radius: 6px;
+  background: var(--surface-inset);
+  text-align: center;
+  transition: border-color 140ms ease, background-color 140ms ease;
+  margin-bottom: 0.75rem;
+}
+
+.nifti-dropzone.is-dragover,
+.nifti-dropzone:hover {
+  border-color: var(--gold-bright);
+  background: var(--gold-surface);
+}
+
+.dropzone-title {
+  margin: 0 0 0.25rem;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dropzone-sub {
+  margin: 0 0 0.65rem;
+  font-size: 0.73rem;
+  color: var(--ink-3);
+}
+
+.dropzone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.48rem;
+}
+
+.file-label {
+  cursor: pointer;
+}
+
+.auditor-bval-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+  margin-bottom: 0.65rem;
+}
+
+.mono-input {
+  width: 100%;
+  padding: 0.46rem 0.62rem;
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  color: var(--ink);
+  background: var(--surface-inset);
+  border: 1px solid var(--rule-slate);
+  border-radius: 4px;
+}
+
+.mono-input:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.auditor-meta-status {
+  padding: 0.5rem 0.65rem;
+  border-radius: 4px;
+  background: var(--surface-inset);
+  border: 1px solid var(--rule);
+  font-size: 0.72rem;
+  color: var(--ink-2);
+}
+
+.auditor-scrubbers,
+.auditor-actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.55rem;
+}
+
+.auditor-roi-readout {
+  font-size: 0.71rem;
+  color: var(--ink-3);
+}
+
+#canvas-nifti-preview {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.auditor-tier-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.9rem;
+  padding: 0.62rem 0.85rem;
+  margin-bottom: 0.85rem;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.76rem;
+  border: 1px solid var(--rule-strong);
+  background: var(--surface-panel);
+}
+
+.auditor-tier-banner.tier-1 {
+  border-color: rgba(45, 212, 191, 0.55);
+  color: var(--teal);
+}
+
+.auditor-tier-banner.tier-2 {
+  border-color: rgba(245, 158, 11, 0.65);
+  background: rgba(245, 158, 11, 0.12);
+  color: var(--amber);
+}
+
+.auditor-tier-banner.tier-3 {
+  border-color: rgba(251, 113, 133, 0.65);
+  background: rgba(251, 113, 133, 0.14);
+  color: var(--coral);
+}
+
+/* ── Native Printable QA Dialog & Sheet ───────────────────────────────────── */
+.qa-dialog {
+  max-width: min(940px, 95vw);
+  width: 920px;
+  max-height: 90dvh;
+  margin: auto;
+  padding: 0;
+  border-radius: 10px;
+  border: 1px solid var(--gold-border-hi);
+  background: var(--surface-panel);
+  color: var(--ink);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+  overscroll-behavior: contain;
+}
+
+.qa-dialog:modal {
+  overflow: auto;
+}
+
+.qa-dialog::backdrop {
+  background: rgba(6, 10, 18, 0.78);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  overscroll-behavior: contain;
+}
+
+.qa-dialog-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.85rem 1.05rem;
+  background: var(--surface-ctrl);
+  border-bottom: 1px solid var(--rule-strong);
+}
+
+.qa-dialog-title {
+  margin: 0.1rem 0 0;
+  font-family: var(--serif);
+  font-size: 1.35rem;
+  color: var(--ink);
+}
+
+.qa-dialog-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.qa-dialog-preview {
+  padding: 1rem;
+  background: #e5e7eb;
+}
+
+.qa-sheet-card {
+  background: #ffffff;
+  color: #111827;
+  padding: 1.15rem 1.35rem;
+  border-radius: 4px;
+  border: 1px solid #d1d5db;
+  font-family: var(--sans);
+  line-height: 1.4;
+}
+
+.qa-sheet-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  border-bottom: 2px solid #121b2d;
+  padding-bottom: 0.55rem;
+  margin-bottom: 0.7rem;
+}
+
+.qa-sheet-kicker {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #9a7414;
+  font-weight: 600;
+}
+
+.qa-sheet-title {
+  margin: 0.1rem 0 0;
+  font-family: var(--serif);
+  font-size: 1.38rem;
+  color: #121b2d;
+}
+
+.qa-sheet-meta {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: #4b5563;
+  text-align: right;
+}
+
+.qa-nf-badge {
+  padding: 0.42rem 0.65rem;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  margin-bottom: 0.7rem;
+  border: 1px solid #d1d5db;
+}
+
+.qa-nf-badge.is-pass {
+  background: #ecfdf5;
+  border-color: #10b981;
+  color: #065f46;
+}
+
+.qa-nf-badge.is-warn {
+  background: #fff1f2;
+  border-color: #f43f5e;
+  color: #9f1239;
+}
+
+.qa-sheet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+  margin-bottom: 0.75rem;
+}
+
+.qa-sheet-table th,
+.qa-sheet-table td {
+  border: 1px solid #d1d5db;
+  padding: 0.34rem 0.5rem;
+  text-align: left;
+}
+
+.qa-sheet-table th {
+  background: #f3f4f6;
+  color: #121b2d;
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+}
+
+.qa-sheet-snapshot {
+  margin-bottom: 0.75rem;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  padding: 0.4rem;
+  background: #f9fafb;
+  text-align: center;
+}
+
+.qa-sheet-snapshot img {
+  display: block;
+  max-width: 100%;
+  max-height: 215px;
+  width: auto;
+  margin: 0 auto;
+  object-fit: contain;
+}
+
+.qa-snapshot-cap {
+  margin-top: 0.28rem;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  color: #4b5563;
+}
+
+.qa-sheet-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.9rem;
+  border-top: 1px solid #d1d5db;
+  padding-top: 0.6rem;
+}
+
+.qa-url-block {
+  min-width: 0;
+  flex: 1;
+}
+
+.qa-url-label {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  color: #6b7280;
+  margin-bottom: 0.2rem;
+}
+
+.qa-url-text {
+  font-family: var(--mono);
+  font-size: 0.67rem;
+  color: #121b2d;
+  word-break: break-all;
+}
+
+.qa-qr-box {
+  flex-shrink: 0;
+  border: 1px solid #d1d5db;
+  padding: 3px;
+  background: #ffffff;
+  line-height: 0;
+}
+
+.qa-print-sheet {
+  display: none;
+}
+
 /* ── Responsive Breakpoints (Down to 390px Mobile) ────────────────────────── */
 @media (max-width: 1220px) {
   .kpi-strip {
@@ -1423,6 +1984,9 @@ input[type="range"]::-moz-range-thumb {
   .panels-bottom-row,
   .ab-grid {
     grid-template-columns: 1fr;
+  }
+  .rescan-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1435,6 +1999,7 @@ input[type="range"]::-moz-range-thumb {
   }
   .panels-top-row,
   .phantom-grid-2x2,
+  .auditor-setup-grid,
   .inspector-layout {
     grid-template-columns: 1fr;
   }
@@ -1451,7 +2016,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 600px) {
-  .kpi-strip {
+  .kpi-strip,
+  .rescan-kpi-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ab-selectors {
@@ -1465,5 +2031,45 @@ input[type="range"]::-moz-range-thumb {
   }
   .canvas-wrap-phantom {
     height: 245px;
+  }
+  .qa-sheet-footer {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+/* ── 1-Page Letter / A4 Print Stylesheet for Protocol QA Report ───────────── */
+@page {
+  size: letter portrait;
+  margin: 0.42in;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  body > *:not(#qa-print-sheet) {
+    display: none !important;
+  }
+
+  #qa-print-sheet {
+    display: block !important;
+    width: 100% !important;
+    font-size: 9.2pt;
+    line-height: 1.32;
+    page-break-inside: avoid;
+  }
+
+  #qa-print-sheet .qa-sheet-card {
+    border: none;
+    padding: 0;
   }
 }

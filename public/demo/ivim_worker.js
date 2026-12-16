@@ -21,6 +21,7 @@
     let latestPhantomId = 0;
     let latestABId = 0;
     let latestOptId = 0;
+    let latestAuditId = 0;
 
     self.onmessage = function (ev) {
       const msg = ev && ev.data ? ev.data : {};
@@ -55,6 +56,16 @@
           const result = api.optimizeBScheduleDOptimal(payload || {});
           if ((reqId || 0) < latestOptId) return;
           self.postMessage({ type: 'optimizeResult', reqId, result });
+        } else if (type === 'auditSlice') {
+          latestAuditId = Math.max(latestAuditId, reqId || 0);
+          if ((reqId || 0) < latestAuditId) return;
+          const result = api.auditClinicalSlice(payload || {}, (pct) => {
+            if ((reqId || 0) >= latestAuditId) {
+              self.postMessage({ type: 'auditProgress', reqId, progress: pct });
+            }
+          });
+          if ((reqId || 0) < latestAuditId) return;
+          self.postMessage({ type: 'auditResult', reqId, result });
         }
       } catch (err) {
         self.postMessage({
@@ -1644,6 +1655,86 @@
       };
     }
 
+    let scanRescan = null;
+    if (params.rescan) {
+      const randn2 = createNormalGenerator(((seed ^ 0x9e3779b9) >>> 0) || 1337);
+      const scan2Fits = new Array(nTest);
+      for (let j = 0; j < nTest; j++) {
+        const y2 = addRicianNoise(shiftCfg.cleanTestCurve, shiftCfg.sigmaTest, randn2);
+        scan2Fits[j] = fitVoxel(shiftCfg.fitSchedule, y2, estimator);
+      }
+
+      scanRescan = {};
+      for (const pKey of ['Ds', 'f', 'D']) {
+        const meta = PARAM_META[pKey];
+        const sumP = paramSummaries[pKey];
+        const confSumP = conformalMode === 'adaptive' ? sumP.adaptive : sumP.constant;
+        const pts = new Array(nTest);
+        let sumDiff = 0.0;
+        let sumSqDiff = 0.0;
+        let sumMean = 0.0;
+        let sumSqTrueErr = 0.0;
+        let sumScan1 = 0.0;
+        let sumTrue = 0.0;
+
+        for (let j = 0; j < nTest; j++) {
+          const s1 = testCohort[j].fit[pKey] * meta.scale;
+          const s2 = scan2Fits[j][pKey] * meta.scale;
+          const trV = testCohort[j].trueParams[pKey] * meta.scale;
+          const mean = 0.5 * (s1 + s2);
+          const diff = s2 - s1;
+          sumDiff += diff;
+          sumSqDiff += diff * diff;
+          sumMean += mean;
+          sumSqTrueErr += (s1 - trV) * (s1 - trV);
+          sumScan1 += s1;
+          sumTrue += trV;
+
+          const railed1 = pKey === 'Ds' ? testCohort[j].fit.railed : pKey === 'f' ? testCohort[j].fit.railedF : testCohort[j].fit.railedD;
+          const railed2 = pKey === 'Ds' ? scan2Fits[j].railed : pKey === 'f' ? scan2Fits[j].railedF : scan2Fits[j].railedD;
+          pts[j] = {
+            testIndex: j + 1,
+            scan1: s1,
+            scan2: s2,
+            mean,
+            diff,
+            railedEither: railed1 || railed2,
+            trueVal: trV,
+          };
+        }
+
+        const meanDiff = sumDiff / nTest;
+        let varDiff = 0.0;
+        for (let j = 0; j < nTest; j++) {
+          const d = pts[j].diff - meanDiff;
+          varDiff += d * d;
+        }
+        const sdDiff = Math.sqrt(varDiff / Math.max(nTest - 1, 1));
+        const repeatabilityCoeff = 1.96 * sdDiff;
+        const loaLo = meanDiff - repeatabilityCoeff;
+        const loaHi = meanDiff + repeatabilityCoeff;
+        const wSD = Math.sqrt(sumSqDiff / (2.0 * nTest));
+        const meanOfMeans = sumMean / nTest;
+        const wCVPct = (100.0 * wSD) / Math.max(Math.abs(meanOfMeans), 1e-6);
+        const trueRMSE = Math.sqrt(sumSqTrueErr / nTest);
+        const commonModeBias = (sumScan1 - sumTrue) / nTest;
+
+        scanRescan[pKey] = {
+          points: pts,
+          meanDiff,
+          sdDiff,
+          loaLo,
+          loaHi,
+          repeatabilityCoeff,
+          wSD,
+          wCVPct,
+          meanConformalWidth: confSumP.meanWidthScaled,
+          trueRMSE,
+          commonModeBias,
+        };
+      }
+    }
+
     const sampleFit = cohort[0].fit;
     const sampleFitCurve = forwardSignal(schedule, sampleFit.D, sampleFit.Ds, sampleFit.f);
     const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
@@ -1703,6 +1794,7 @@
       },
       paramSummaries,
       shiftMonitor,
+      scanRescan,
       metrics: {
         nTotal,
         railedCount: dsSummary.railedCount,
@@ -1806,6 +1898,84 @@
     };
   }
 
+  function medianOf(arr) {
+    if (!arr || !arr.length) return null;
+    const s = arr.slice().sort((a, b) => a - b);
+    const mid = s.length >> 1;
+    return s.length & 1 ? s[mid] : 0.5 * (s[mid - 1] + s[mid]);
+  }
+
+  function smoothSlice2DGaussian(nx, ny, nMeas, rawCube, fgMask, sigmaPx) {
+    if (!(sigmaPx > 0)) return { smoothed: rawCube, snrBoost: 1.0 };
+    const radius = Math.max(1, Math.ceil(3.0 * sigmaPx));
+    const kLen = radius * 2 + 1;
+    const k1d = new Float64Array(kLen);
+    let kSum = 0.0;
+    let kSq = 0.0;
+    const inv2s2 = 1.0 / (2.0 * sigmaPx * sigmaPx);
+    for (let d = -radius; d <= radius; d++) {
+      const w = Math.exp(-d * d * inv2s2);
+      k1d[d + radius] = w;
+      kSum += w;
+      kSq += w * w;
+    }
+
+    const nPix = nx * ny;
+    const tmpW = new Float32Array(nPix);
+    const tmpS = new Float32Array(nPix * nMeas);
+    const out = new Float32Array(nPix * nMeas);
+
+    // Horizontal pass
+    for (let r = 0; r < ny; r++) {
+      for (let c = 0; c < nx; c++) {
+        const idx = r * nx + c;
+        let wAcc = 0.0;
+        const baseOut = idx * nMeas;
+        for (let dc = -radius; dc <= radius; dc++) {
+          const cc = c + dc;
+          if (cc < 0 || cc >= nx) continue;
+          const nIdx = r * nx + cc;
+          if (!fgMask[nIdx]) continue;
+          const kw = k1d[dc + radius];
+          wAcc += kw;
+          const baseIn = nIdx * nMeas;
+          for (let m = 0; m < nMeas; m++) {
+            tmpS[baseOut + m] += kw * rawCube[baseIn + m];
+          }
+        }
+        tmpW[idx] = wAcc;
+      }
+    }
+
+    // Vertical pass
+    for (let r = 0; r < ny; r++) {
+      for (let c = 0; c < nx; c++) {
+        const idx = r * nx + c;
+        if (!fgMask[idx]) continue;
+        let wAcc = 0.0;
+        const baseOut = idx * nMeas;
+        for (let dr = -radius; dr <= radius; dr++) {
+          const rr = r + dr;
+          if (rr < 0 || rr >= ny) continue;
+          const nIdx = rr * nx + c;
+          const kw = k1d[dr + radius];
+          wAcc += kw * tmpW[nIdx];
+          const baseIn = nIdx * nMeas;
+          for (let m = 0; m < nMeas; m++) {
+            out[baseOut + m] += kw * tmpS[baseIn + m];
+          }
+        }
+        const invW = wAcc > 1e-12 ? 1.0 / wAcc : 0.0;
+        for (let m = 0; m < nMeas; m++) {
+          out[baseOut + m] *= invW;
+        }
+      }
+    }
+
+    const snrBoost = clamp((kSum * kSum) / Math.max(kSq, 1e-9), 1.0, 4.5);
+    return { smoothed: out, snrBoost };
+  }
+
   function runPhantomExperiment(params = {}, onProgress = null) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const schedule = resolveSchedule(params);
@@ -1822,6 +1992,8 @@
       : 'none';
     const reality = ['biexp', 'triexp', 'kurtosis'].includes(params.reality) ? params.reality : 'biexp';
     const conformalMode = params.conformalMode === 'adaptive' ? 'adaptive' : 'constant';
+    const smoothSigmaPx = clamp(Number(params.smoothSigmaPx) || 0.0, 0.0, 2.0);
+    const wholeRoiAverage = Boolean(params.wholeRoiAverage);
     const seed = ((Number(params.seed) >>> 0) || 20260613) + 911;
     const zVal = zQuantileForCoverage(targetCoverage);
 
@@ -1861,17 +2033,96 @@
     }
 
     const randn = createNormalGenerator(seed);
+    const testSchedule = shift === 'drop_low_b' ? omitLowBFromSchedule(schedule) : schedule;
+    const nMeasTest = testSchedule.b.length;
+    const nFg = fgPixels.length;
+    const rawCube = new Float32Array(nPixels * nMeasTest);
+    const truthTestD = new Float32Array(nPixels);
+    const truthTestDs = new Float32Array(nPixels);
+    const truthTestF = new Float32Array(nPixels);
+
+    let forwardSched = testSchedule;
+    if (shift === 'perfusion_drift' && schedule.is2D && schedule.te) {
+      const driftedWt = new Float64Array(schedule.te.length);
+      const t2tDrift = (schedule.t2t || T2_T_MS) * 0.85;
+      for (let m = 0; m < driftedWt.length; m++) {
+        driftedWt[m] = Math.exp(-schedule.te[m] / t2tDrift);
+      }
+      forwardSched = { ...schedule, wt: driftedWt };
+    }
+
+    // Generate raw noisy 2D slice signals first (for Tier 2 pre-fit curation)
+    for (let k = 0; k < nFg; k++) {
+      const idx = fgPixels[k];
+      let vD = trueD[idx];
+      let vDs = trueDs[idx];
+      let vF = trueF[idx];
+      let vSnr = snr;
+      if (shift === 'snr_drop') vSnr = snr * 0.60;
+      if (shift === 'perfusion_drift') {
+        vDs = clamp(vDs * 1.35, 3.5e-3, 145e-3);
+        vF = clamp(vF * 0.75, 0.02, 0.65);
+      }
+      truthTestD[idx] = vD;
+      truthTestDs[idx] = vDs;
+      truthTestF[idx] = vF;
+
+      const clean = forwardRealitySignal(forwardSched, vD, vDs, vF, reality);
+      const sigma = referenceSignal(forwardSched, vF) / vSnr;
+      const yNoisy = addRicianNoise(clean, sigma, randn);
+      const baseOff = idx * nMeasTest;
+      for (let m = 0; m < nMeasTest; m++) {
+        rawCube[baseOff + m] = yNoisy[m];
+      }
+    }
+
+    // Tier 2 Pre-Fit Spatial Denoising: Whole-ROI Averaging OR 2D Normalized Gaussian
+    let fitCube = rawCube;
+    let calSnrBoost = 1.0;
+    if (wholeRoiAverage) {
+      fitCube = new Float32Array(nPixels * nMeasTest);
+      const roiSums = {
+        1: new Float64Array(nMeasTest),
+        2: new Float64Array(nMeasTest),
+        3: new Float64Array(nMeasTest),
+      };
+      const roiCounts = { 1: 0, 2: 0, 3: 0 };
+      for (let k = 0; k < nFg; k++) {
+        const idx = fgPixels[k];
+        const reg = regionMask[idx];
+        roiCounts[reg]++;
+        const baseOff = idx * nMeasTest;
+        for (let m = 0; m < nMeasTest; m++) {
+          roiSums[reg][m] += rawCube[baseOff + m];
+        }
+      }
+      for (let k = 0; k < nFg; k++) {
+        const idx = fgPixels[k];
+        const reg = regionMask[idx];
+        const invC = 1.0 / Math.max(roiCounts[reg], 1);
+        const baseOff = idx * nMeasTest;
+        for (let m = 0; m < nMeasTest; m++) {
+          fitCube[baseOff + m] = roiSums[reg][m] * invC;
+        }
+      }
+      calSnrBoost = 4.5;
+    } else if (smoothSigmaPx > 0.0) {
+      const smRes = smoothSlice2DGaussian(N, N, nMeasTest, rawCube, regionMask, smoothSigmaPx);
+      fitCube = smRes.smoothed;
+      calSnrBoost = smRes.snrBoost;
+    }
+
+    // Held-out calibration cohort matching pre-fit SNR regime
     const nCal = 150;
     const calRows = new Array(nCal);
     const randCal = mulberry32(seed + 17);
-
-    // Held-out calibration cohort drawn from unshifted foreground distribution
+    const randnCal = createNormalGenerator(seed + 53);
     for (let i = 0; i < nCal; i++) {
       const pix = fgPixels[Math.floor(randCal() * fgPixels.length)];
       const tr = { D: trueD[pix], Ds: trueDs[pix], f: trueF[pix] };
       const clean = forwardRealitySignal(schedule, tr.D, tr.Ds, tr.f, reality);
-      const sigma = referenceSignal(schedule, tr.f) / snr;
-      const yNoisy = addRicianNoise(clean, sigma, randn);
+      const sigma = referenceSignal(schedule, tr.f) / (snr * calSnrBoost);
+      const yNoisy = addRicianNoise(clean, sigma, randnCal);
       const fit = fitVoxel(schedule, yNoisy, estimator);
       const lc = computeFisherCRLB(schedule, fit.D, fit.Ds, fit.f, fit.sigmaHat);
       calRows[i] = {
@@ -1903,12 +2154,7 @@
       qCal.adaptive[pKey] = scAdapt[Math.max(0, rankIdx)];
     }
 
-    // Fit foreground slice pixels (applying test-time shift if active)
-    const testSchedule = shift === 'drop_low_b' ? omitLowBFromSchedule(schedule) : schedule;
-    const nMeasTest = testSchedule.b.length;
-    const nFg = fgPixels.length;
     const noisySignals = new Float32Array(nFg * nMeasTest);
-
     const fitMaps = {
       Ds: new Float32Array(nPixels),
       f: new Float32Array(nPixels),
@@ -1951,45 +2197,26 @@
     };
 
     const regStats = {
-      1: { count: 0, railedDs: 0, hits: { Ds: 0, f: 0, D: 0 } },
-      2: { count: 0, railedDs: 0, hits: { Ds: 0, f: 0, D: 0 } },
-      3: { count: 0, railedDs: 0, hits: { Ds: 0, f: 0, D: 0 } },
+      1: { count: 0, railedDs: 0, hits: { Ds: 0, f: 0, D: 0 }, trueDs: [], fitDsAll: [], fitDsInt: [], fitD: [], fitF: [] },
+      2: { count: 0, railedDs: 0, hits: { Ds: 0, f: 0, D: 0 }, trueDs: [], fitDsAll: [], fitDsInt: [], fitD: [], fitF: [] },
+      3: { count: 0, railedDs: 0, hits: { Ds: 0, f: 0, D: 0 }, trueDs: [], fitDsAll: [], fitDsInt: [], fitD: [], fitF: [] },
     };
     const overallHits = { Ds: 0, f: 0, D: 0 };
     let totalRailedDs = 0;
 
-    let forwardSched = testSchedule;
-    if (shift === 'perfusion_drift' && schedule.is2D && schedule.te) {
-      const driftedWt = new Float64Array(schedule.te.length);
-      const t2tDrift = (schedule.t2t || T2_T_MS) * 0.85;
-      for (let m = 0; m < driftedWt.length; m++) {
-        driftedWt[m] = Math.exp(-schedule.te[m] / t2tDrift);
-      }
-      forwardSched = { ...schedule, wt: driftedWt };
-    }
-
     const progQuarter = Math.max(1, Math.floor(nFg / 4));
+    const yBuf = new Float64Array(nMeasTest);
     for (let k = 0; k < nFg; k++) {
       const idx = fgPixels[k];
       const reg = regionMask[idx];
-      let vD = trueD[idx];
-      let vDs = trueDs[idx];
-      let vF = trueF[idx];
-      let vSnr = snr;
-      if (shift === 'snr_drop') vSnr = snr * 0.60;
-      if (shift === 'perfusion_drift') {
-        vDs = clamp(vDs * 1.35, 3.5e-3, 145e-3);
-        vF = clamp(vF * 0.75, 0.02, 0.65);
-      }
-
-      const clean = forwardRealitySignal(forwardSched, vD, vDs, vF, reality);
-      const sigma = referenceSignal(forwardSched, vF) / vSnr;
-      const yNoisy = addRicianNoise(clean, sigma, randn);
+      const baseOff = idx * nMeasTest;
       for (let m = 0; m < nMeasTest; m++) {
-        noisySignals[k * nMeasTest + m] = yNoisy[m];
+        const val = fitCube[baseOff + m];
+        yBuf[m] = val;
+        noisySignals[k * nMeasTest + m] = val;
       }
 
-      const fit = fitVoxel(testSchedule, yNoisy, estimator);
+      const fit = fitVoxel(testSchedule, yBuf, estimator);
       const lc = computeFisherCRLB(testSchedule, fit.D, fit.Ds, fit.f, fit.sigmaHat);
       const seLocal = {
         Ds: Number.isFinite(lc.Ds) ? Math.min(lc.Ds, BOUNDS.DS_MAX - BOUNDS.DS_MIN) : BOUNDS.DS_MAX - BOUNDS.DS_MIN,
@@ -2005,10 +2232,20 @@
       railedMaps.f[idx] = fit.railedFLo ? -1 : fit.railedFHi ? 1 : 0;
       railedMaps.D[idx] = fit.railedDLo ? -1 : fit.railedDHi ? 1 : 0;
 
+      const vD = truthTestD[idx];
+      const vDs = truthTestDs[idx];
+      const vF = truthTestF[idx];
+
       regStats[reg].count++;
+      regStats[reg].trueDs.push(vDs * 1e3);
+      regStats[reg].fitDsAll.push(fit.Ds * 1e3);
+      regStats[reg].fitD.push(fit.D * 1e3);
+      regStats[reg].fitF.push(fit.f);
       if (fit.railed) {
         totalRailedDs++;
         regStats[reg].railedDs++;
+      } else {
+        regStats[reg].fitDsInt.push(fit.Ds * 1e3);
       }
 
       const truthArr = { Ds: vDs, f: vF, D: vD };
@@ -2043,6 +2280,33 @@
       }
     }
 
+    const tier1Table = [1, 2, 3].map((regId) => {
+      const st = regStats[regId];
+      const railPct = (100.0 * st.railedDs) / Math.max(st.count, 1);
+      const trueMed = medianOf(st.trueDs) || 0;
+      const unmaskedMed = medianOf(st.fitDsAll) || 0;
+      const maskedMed = medianOf(st.fitDsInt);
+      return {
+        regionId: regId,
+        label: PHANTOM_REGION_NAMES[regId],
+        totalCount: st.count,
+        interiorCount: st.fitDsInt.length,
+        railingDsPct: railPct,
+        trueMedianDs_e3: trueMed,
+        unmaskedMedianDs_e3: unmaskedMed,
+        unmaskedBias_e3: unmaskedMed - trueMed,
+        tier1MedianDs_e3: maskedMed,
+        tier1Bias_e3: maskedMed !== null ? maskedMed - trueMed : null,
+        fallbackMedianD_e3: medianOf(st.fitD) || 0,
+        fallbackMedianF: medianOf(st.fitF) || 0,
+      };
+    });
+
+    const overallRailingPct = (100.0 * totalRailedDs) / Math.max(nFg, 1);
+    const maxRegionRailingPct = Math.max(...tier1Table.map((r) => r.railingDsPct));
+    const tier2Triggered = overallRailingPct > 30.0 || maxRegionRailingPct > 30.0;
+    const tier3Triggered = overallRailingPct > 50.0 || maxRegionRailingPct > 50.0;
+
     if (onProgress) onProgress(100);
     const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
 
@@ -2056,6 +2320,8 @@
       estimator,
       conformalMode,
       shift,
+      smoothSigmaPx,
+      wholeRoiAverage,
       coverage: targetCoverage,
       regionMask,
       fgIndexByPixel,
@@ -2071,7 +2337,11 @@
       naiveLoMaps,
       naiveHiMaps,
       summary: {
-        railingDsPct: (100.0 * totalRailedDs) / Math.max(nFg, 1),
+        railingDsPct: overallRailingPct,
+        maxRegionRailingPct,
+        tier2Triggered,
+        tier3Triggered,
+        tier1Table,
         coveragePct: {
           Ds: (100.0 * overallHits.Ds) / Math.max(nFg, 1),
           f: (100.0 * overallHits.f) / Math.max(nFg, 1),
@@ -2081,21 +2351,237 @@
           parenchyma: {
             label: PHANTOM_REGION_NAMES[1],
             count: regStats[1].count,
-            railingDsPct: (100.0 * regStats[1].railedDs) / Math.max(regStats[1].count, 1),
+            railingDsPct: tier1Table[0].railingDsPct,
             coverageDsPct: (100.0 * regStats[1].hits.Ds) / Math.max(regStats[1].count, 1),
           },
           rim: {
             label: PHANTOM_REGION_NAMES[2],
             count: regStats[2].count,
-            railingDsPct: (100.0 * regStats[2].railedDs) / Math.max(regStats[2].count, 1),
+            railingDsPct: tier1Table[1].railingDsPct,
             coverageDsPct: (100.0 * regStats[2].hits.Ds) / Math.max(regStats[2].count, 1),
           },
           core: {
             label: PHANTOM_REGION_NAMES[3],
             count: regStats[3].count,
-            railingDsPct: (100.0 * regStats[3].railedDs) / Math.max(regStats[3].count, 1),
+            railingDsPct: tier1Table[2].railingDsPct,
             coverageDsPct: (100.0 * regStats[3].hits.Ds) / Math.max(regStats[3].count, 1),
           },
+        },
+      },
+    };
+  }
+
+  function computeAbstentionMetrics(phantom, paramKey, cutoffScaled) {
+    if (!phantom) return null;
+    const meta = PARAM_META[paramKey] || PARAM_META.Ds;
+    const nPix = phantom.regionMask.length;
+    const clsMap = new Uint8Array(nPix); // 0=air, 1=confident_neg, 2=abstain, 3=confident_pos
+    let nFg = 0;
+    let nAbstain = 0;
+    let nNonAbstain = 0;
+    let naiveErrors = 0;
+    let nonAbstainErrors = 0;
+
+    const trueArr = phantom.trueMaps[paramKey];
+    const fitArr = phantom.fitMaps[paramKey];
+    const loArr = phantom.confLoMaps[paramKey];
+    const hiArr = phantom.confHiMaps[paramKey];
+
+    for (let i = 0; i < nPix; i++) {
+      if (phantom.regionMask[i] === 0) continue;
+      nFg++;
+      const tPos = trueArr[i] * meta.scale > cutoffScaled;
+      const fPos = fitArr[i] * meta.scale > cutoffScaled;
+      if (fPos !== tPos) naiveErrors++;
+
+      const lo = loArr[i] * meta.scale;
+      const hi = hiArr[i] * meta.scale;
+      if (lo > cutoffScaled) {
+        clsMap[i] = 3; // Confident positive
+        nNonAbstain++;
+        if (!tPos) nonAbstainErrors++;
+      } else if (hi < cutoffScaled) {
+        clsMap[i] = 1; // Confident negative
+        nNonAbstain++;
+        if (tPos) nonAbstainErrors++;
+      } else {
+        clsMap[i] = 2; // Abstain / Flag for Review
+        nAbstain++;
+      }
+    }
+
+    return {
+      clsMap,
+      nFg,
+      nAbstain,
+      nNonAbstain,
+      abstentionRatePct: (100.0 * nAbstain) / Math.max(nFg, 1),
+      naiveErrorRatePct: (100.0 * naiveErrors) / Math.max(nFg, 1),
+      nonAbstainedErrorRatePct: nNonAbstain > 0 ? (100.0 * nonAbstainErrors) / nNonAbstain : 0.0,
+    };
+  }
+
+  function auditClinicalSlice(payload = {}, onProgress = null) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const nx = Math.max(1, payload.nx | 0);
+    const ny = Math.max(1, payload.ny | 0);
+    const nPix = nx * ny;
+    const bValues = Array.isArray(payload.bValues) ? payload.bValues.map(Number) : Array.from(OSIPI_B);
+    const nb = bValues.length;
+    const sliceSignals = payload.sliceSignals; // Float32Array length nPix * nb
+    const estimator = ['nlls', 'segmented', 'map'].includes(payload.estimator) ? payload.estimator : 'nlls';
+    const smoothSigmaPx = clamp(Number(payload.smoothSigmaPx) || 0, 0, 2.0);
+    const autoMask = payload.autoMask !== false;
+
+    if (!sliceSignals || sliceSignals.length < nPix * nb) {
+      throw new Error('Slice signal payload length does not match dimensions and b-values.');
+    }
+
+    const schedule = build1DSchedule('clinical_audit', 'Clinical Audit Slice', 'Audit', bValues);
+    const minBIdx = bValues.indexOf(Math.min(...bValues));
+
+    // Determine foreground mask via percentile / noise-floor threshold if not provided
+    const fgMask = new Uint8Array(nPix);
+    if (payload.fgMask && payload.fgMask.length === nPix) {
+      fgMask.set(payload.fgMask);
+    } else if (!autoMask) {
+      for (let i = 0; i < nPix; i++) {
+        if (sliceSignals[i * nb + minBIdx] > 0) fgMask[i] = 1;
+      }
+    } else {
+      const s0Vals = new Float32Array(nPix);
+      let sMax = 0;
+      for (let i = 0; i < nPix; i++) {
+        const v = Math.max(0, sliceSignals[i * nb + minBIdx]);
+        s0Vals[i] = v;
+        if (v > sMax) sMax = v;
+      }
+      const sorted = Array.from(s0Vals).sort((a, b) => a - b);
+      const p15 = sorted[Math.floor(0.15 * (sorted.length - 1))] || 0;
+      const thresh = Math.max(sMax * 0.10, p15 * 2.1, 1e-6);
+      for (let i = 0; i < nPix; i++) {
+        if (s0Vals[i] >= thresh) fgMask[i] = 1;
+      }
+    }
+
+    const roi = payload.roiBox || { x0: 0, y0: 0, x1: nx - 1, y1: ny - 1 };
+    const x0 = clamp(roi.x0 | 0, 0, nx - 1);
+    const x1 = clamp(roi.x1 | 0, x0, nx - 1);
+    const y0 = clamp(roi.y0 | 0, 0, ny - 1);
+    const y1 = clamp(roi.y1 | 0, y0, ny - 1);
+
+    const workSignals =
+      smoothSigmaPx > 0
+        ? smoothSlice2DGaussian(nx, ny, nb, sliceSignals, fgMask, smoothSigmaPx).smoothed
+        : sliceSignals;
+
+    const auditedMask = new Uint8Array(nPix);
+    const s0Map = new Float32Array(nPix);
+    const dMap = new Float32Array(nPix);
+    const fMap = new Float32Array(nPix);
+    const dsMap = new Float32Array(nPix);
+    const railedMap = new Int8Array(nPix);
+    const sigmaHatMap = new Float32Array(nPix);
+
+    const targets = [];
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const idx = y * nx + x;
+        if (fgMask[idx]) targets.push(idx);
+      }
+    }
+
+    const nAudited = targets.length;
+    const normSignals = new Float32Array(nAudited * nb);
+    const normIndexByPixel = new Int32Array(nPix);
+    normIndexByPixel.fill(-1);
+
+    const yBuf = new Float64Array(nb);
+    const progStep = Math.max(1, Math.floor(nAudited / 5));
+    let railedCount = 0;
+    const dAll = [];
+    const fAll = [];
+    const dsAll = [];
+    const dsInt = [];
+
+    for (let k = 0; k < nAudited; k++) {
+      const idx = targets[k];
+      const baseOff = idx * nb;
+      const s0 = Math.max(workSignals[baseOff + minBIdx], 1e-6);
+      s0Map[idx] = s0;
+      auditedMask[idx] = 1;
+      normIndexByPixel[idx] = k;
+
+      for (let b = 0; b < nb; b++) {
+        const nv = workSignals[baseOff + b] / s0;
+        yBuf[b] = nv;
+        normSignals[k * nb + b] = nv;
+      }
+
+      const fit = fitVoxel(schedule, yBuf, estimator);
+      dMap[idx] = fit.D;
+      fMap[idx] = fit.f;
+      dsMap[idx] = fit.Ds;
+      railedMap[idx] = fit.railedLo ? -1 : fit.railedHi ? 1 : 0;
+      sigmaHatMap[idx] = fit.sigmaHat;
+
+      dAll.push(fit.D * 1e3);
+      fAll.push(fit.f);
+      dsAll.push(fit.Ds * 1e3);
+      if (fit.railed) railedCount++;
+      else dsInt.push(fit.Ds * 1e3);
+
+      if (onProgress && (k + 1) % progStep === 0) {
+        onProgress(Math.min(99, Math.round(((k + 1) / nAudited) * 100)));
+      }
+    }
+
+    if (onProgress) onProgress(100);
+    const railingPct = nAudited > 0 ? (100.0 * railedCount) / nAudited : 0.0;
+    const tierLevel = railingPct > 50.0 ? 3 : railingPct > 30.0 ? 2 : 1;
+    const tierLabel =
+      tierLevel === 3
+        ? 'TIER 3 GATE (>50% Railing — Suppressing Voxel D*)'
+        : tierLevel === 2
+        ? 'TIER 2 ADVISORY (>30% Railing — Apply Pre-Fit Denoising)'
+        : 'TIER 1 NOMINAL (Automated Railing Masking Sufficient)';
+
+    const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+
+    return {
+      nx,
+      ny,
+      bValues,
+      schedule,
+      estimator,
+      smoothSigmaPx,
+      roiBox: { x0, y0, x1, y1 },
+      elapsedMs,
+      auditedMask,
+      fgMask,
+      s0Map,
+      dMap,
+      fMap,
+      dsMap,
+      railedMap,
+      sigmaHatMap,
+      normSignals,
+      normIndexByPixel,
+      summary: {
+        nAudited,
+        railedCount,
+        railingPct,
+        tierLevel,
+        tierLabel,
+        unmaskedMedians: {
+          D_e3: medianOf(dAll) || 0,
+          Ds_e3: medianOf(dsAll) || 0,
+          f: medianOf(fAll) || 0,
+        },
+        tier1Medians: {
+          D_e3: medianOf(dAll) || 0,
+          Ds_e3: medianOf(dsInt),
+          f: medianOf(fAll) || 0,
         },
       },
     };
@@ -2440,7 +2926,11 @@
     computeIdentifiabilityWallMap,
     PHANTOM_SIZE,
     PHANTOM_REGION_NAMES,
+    medianOf,
+    smoothSlice2DGaussian,
     runPhantomExperiment,
+    computeAbstentionMetrics,
+    auditClinicalSlice,
     runABProtocolComparison,
     optimizeBScheduleDOptimal,
     parseAndFitUserVoxel,
