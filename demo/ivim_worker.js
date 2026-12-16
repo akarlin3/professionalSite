@@ -1,5 +1,5 @@
 /* ============================================================================
- * IVIM UQ Explorer v3 — Web Worker & Shared Quantitative MRI Physics Engine
+ * IVIM UQ Explorer v5 — Web Worker & Shared Quantitative MRI Physics Engine
  * Pure vanilla ES6 JavaScript · Zero external dependencies · Zero API calls
  * Runs in Web Worker (with request-ID cancellation) or Main Thread / Node.js
  * ============================================================================ */
@@ -22,6 +22,7 @@
     let latestABId = 0;
     let latestOptId = 0;
     let latestAuditId = 0;
+    let latestActiveId = 0;
 
     self.onmessage = function (ev) {
       const msg = ev && ev.data ? ev.data : {};
@@ -66,6 +67,12 @@
           });
           if ((reqId || 0) < latestAuditId) return;
           self.postMessage({ type: 'auditResult', reqId, result });
+        } else if (type === 'activeSim') {
+          latestActiveId = Math.max(latestActiveId, reqId || 0);
+          if ((reqId || 0) < latestActiveId) return;
+          const result = api.runActiveAcquisitionSimulation(payload || {});
+          if ((reqId || 0) < latestActiveId) return;
+          self.postMessage({ type: 'activeSimResult', reqId, result });
         }
       } catch (err) {
         self.postMessage({
@@ -641,8 +648,125 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. Exact 3x3 Fisher Information Matrix & Cramér-Rao Lower Bounds
+  // 4. Exact Fisher Information: 3x3 Gaussian, Exact Rician & 5x5 Joint-T2
   // --------------------------------------------------------------------------
+  // Abramowitz & Stegun (9.8.1–9.8.4) exponentially scaled I0(z)*exp(-|z|) & I1(z)*exp(-|z|)
+  function besselI0Scaled(z) {
+    const ax = Math.abs(z);
+    if (ax <= 3.75) {
+      const y = (ax / 3.75) * (ax / 3.75);
+      const i0 =
+        1.0 +
+        y * (3.5156229 +
+          y * (3.0899424 +
+            y * (1.2067492 +
+              y * (0.2659732 +
+                y * (0.0360768 + y * 0.0045813)))));
+      return i0 * Math.exp(-ax);
+    }
+    const y = 3.75 / ax;
+    const ans =
+      0.39894228 +
+      y * (0.01328592 +
+        y * (0.00225319 +
+          y * (-0.00157565 +
+            y * (0.00916281 +
+              y * (-0.02057706 +
+                y * (0.02635537 + y * (-0.01647633 + y * 0.00392377)))))));
+    return ans / Math.sqrt(ax);
+  }
+
+  function besselI1Scaled(z) {
+    const ax = Math.abs(z);
+    if (ax <= 3.75) {
+      const y = (ax / 3.75) * (ax / 3.75);
+      const i1OverX =
+        0.5 +
+        y * (0.87890594 +
+          y * (0.51498869 +
+            y * (0.15084934 +
+              y * (0.02658733 +
+                y * (0.00301532 + y * 0.00032411)))));
+      return (z >= 0 ? ax : -ax) * i1OverX * Math.exp(-ax);
+    }
+    const y = 3.75 / ax;
+    const ans =
+      0.39894228 +
+      y * (-0.03988024 +
+        y * (-0.00362018 +
+          y * (0.00163801 +
+            y * (-0.01031555 +
+              y * (0.02282967 +
+                y * (-0.02895312 + y * (0.01787654 - y * 0.00420059)))))));
+    const val = ans / Math.sqrt(ax);
+    return z >= 0 ? val : -val;
+  }
+
+  // 16-point Gauss-Legendre positive half-nodes/weights (applied on 2 panels -> 32-pt quadrature)
+  const GL16_X = Object.freeze([
+    0.09501250983763744, 0.2816035507792589, 0.45801677765722737, 0.6178762444026438,
+    0.755404408355003, 0.8656312023878318, 0.9445750230732326, 0.9894009349916499,
+  ]);
+  const GL16_W = Object.freeze([
+    0.1894506104550685, 0.18260341504492358, 0.16915651939500254, 0.14959598881657674,
+    0.12462897125553388, 0.09515851168249279, 0.062253523938647894, 0.027152459411754096,
+  ]);
+
+  function integrateRicianPanel(lo, hi, nu) {
+    const mid = 0.5 * (lo + hi);
+    const half = 0.5 * (hi - lo);
+    let acc = 0.0;
+    for (let k = 0; k < 8; k++) {
+      const dx = half * GL16_X[k];
+      const w = GL16_W[k];
+      for (const sgn of [-1, 1]) {
+        const m = mid + sgn * dx;
+        if (m <= 0.0) continue;
+        const vm = nu * m;
+        const i0s = besselI0Scaled(vm);
+        const i1s = besselI1Scaled(vm);
+        const ratio = i0s > 1e-300 ? i1s / i0s : 0.0;
+        const score = m * ratio - nu;
+        const dm = m - nu;
+        const pdfScaled = m * Math.exp(-0.5 * dm * dm) * i0s;
+        acc += w * pdfScaled * score * score;
+      }
+    }
+    return acc * half;
+  }
+
+  function ricianFisherEfficiencyQuadrature(nu) {
+    if (!(nu > 0)) return 0.0;
+    if (nu >= 14.0) {
+      const inv2 = 1.0 / (nu * nu);
+      return clamp(1.0 - 0.5 * inv2 - 0.375 * inv2 * inv2, 0.0, 1.0);
+    }
+    const lo = Math.max(0.0, nu - 7.5);
+    const hi = nu + 7.5;
+    const mid = 0.5 * (lo + hi);
+    return clamp(integrateRicianPanel(lo, mid, nu) + integrateRicianPanel(mid, hi, nu), 0.0, 1.0);
+  }
+
+  const RICIAN_ETA_STEP = 0.05;
+  const RICIAN_ETA_MAX = 14.0;
+  const RICIAN_ETA_LEN = Math.round(RICIAN_ETA_MAX / RICIAN_ETA_STEP) + 1;
+  const RICIAN_ETA_TABLE = new Float64Array(RICIAN_ETA_LEN);
+  for (let i = 0; i < RICIAN_ETA_LEN; i++) {
+    RICIAN_ETA_TABLE[i] = ricianFisherEfficiencyQuadrature(i * RICIAN_ETA_STEP);
+  }
+
+  function ricianFisherEfficiency(nu) {
+    if (!(nu > 0)) return 0.0;
+    if (nu >= RICIAN_ETA_MAX) {
+      const inv2 = 1.0 / (nu * nu);
+      return clamp(1.0 - 0.5 * inv2 - 0.375 * inv2 * inv2, 0.0, 1.0);
+    }
+    const pos = nu / RICIAN_ETA_STEP;
+    const idx = Math.min(RICIAN_ETA_LEN - 2, Math.floor(pos));
+    const frac = pos - idx;
+    return RICIAN_ETA_TABLE[idx] * (1.0 - frac) + RICIAN_ETA_TABLE[idx + 1] * frac;
+  }
+
   function invertSymmetric3x3(m00, m01, m02, m11, m12, m22) {
     const c00 = m11 * m22 - m12 * m12;
     const c01 = -(m01 * m22 - m12 * m02);
@@ -669,12 +793,131 @@
     return m00 * c00 + m01 * c01 + m02 * c02;
   }
 
-  function computeFisherCRLB(schedule, D, Ds, f, sigma) {
+  function invertMatrixNxN(srcMat, n) {
+    const a = new Float64Array(n * n);
+    const inv = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < n; j++) {
+        a[i * n + j] = srcMat[i * n + j];
+      }
+      inv[i * n + i] = 1.0;
+    }
+    for (let col = 0; col < n; col++) {
+      let piv = col;
+      let maxAbs = Math.abs(a[col * n + col]);
+      for (let r = col + 1; r < n; r++) {
+        const av = Math.abs(a[r * n + col]);
+        if (av > maxAbs) {
+          maxAbs = av;
+          piv = r;
+        }
+      }
+      if (!Number.isFinite(maxAbs) || maxAbs < 1e-18) return null;
+      if (piv !== col) {
+        for (let k = 0; k < n; k++) {
+          const t1 = a[col * n + k];
+          a[col * n + k] = a[piv * n + k];
+          a[piv * n + k] = t1;
+          const t2 = inv[col * n + k];
+          inv[col * n + k] = inv[piv * n + k];
+          inv[piv * n + k] = t2;
+        }
+      }
+      const diagInv = 1.0 / a[col * n + col];
+      for (let k = 0; k < n; k++) {
+        a[col * n + k] *= diagInv;
+        inv[col * n + k] *= diagInv;
+      }
+      for (let r = 0; r < n; r++) {
+        if (r === col) continue;
+        const f = a[r * n + col];
+        if (f === 0.0) continue;
+        for (let k = 0; k < n; k++) {
+          a[r * n + k] -= f * a[col * n + k];
+          inv[r * n + k] -= f * inv[col * n + k];
+        }
+      }
+    }
+    return inv;
+  }
+
+  function computeFisherCRLB(schedule, D, Ds, f, sigma, opts = {}) {
     const bArr = schedule.b;
+    const teArr = schedule.te;
     const wp = schedule.wp;
     const wt = schedule.wt;
     const n = bArr.length;
     const oneMinusF = 1.0 - f;
+    const sigSafe = Math.max(sigma, 1e-8);
+    const invSig2 = 1.0 / (sigSafe * sigSafe);
+    const useRician = opts && opts.crlbMode === 'rician';
+    const isJoint5 =
+      opts &&
+      opts.t2Mode === 'joint5' &&
+      schedule.is2D &&
+      teArr &&
+      schedule.uniqueTE &&
+      schedule.uniqueTE.length >= 2;
+    const t2t = schedule.t2t || T2_T_MS;
+    const t2p = schedule.t2p || T2_P_MS;
+
+    if (isJoint5) {
+      const fim5 = new Float64Array(25);
+      const g = new Float64Array(5);
+      for (let i = 0; i < n; i++) {
+        const b = bArr[i];
+        const te = teArr[i];
+        const bScaled = b * 1e-3;
+        const ed = wt[i] * Math.exp(-b * D);
+        const eds = wp[i] * Math.exp(-b * Ds);
+        const amp = f * eds + oneMinusF * ed;
+        const eta = useRician ? ricianFisherEfficiency(amp / sigSafe) : 1.0;
+        const w = eta * invSig2;
+
+        g[0] = -oneMinusF * bScaled * ed;
+        g[1] = -f * bScaled * eds;
+        g[2] = eds - ed;
+        g[3] = oneMinusF * ed * (te / (t2t * t2t)) * 100.0; // wrt (T2t / 100ms)
+        g[4] = f * eds * (te / (t2p * t2p)) * 100.0;        // wrt (T2p / 100ms)
+
+        for (let r = 0; r < 5; r++) {
+          for (let c = 0; c < 5; c++) {
+            fim5[r * 5 + c] += w * g[r] * g[c];
+          }
+        }
+      }
+
+      const inv5 = invertMatrixNxN(fim5, 5);
+      const fim3 = [
+        fim5[0], fim5[1], fim5[2],
+        fim5[6], fim5[7], fim5[12],
+      ];
+      if (!inv5 || inv5[0] <= 0 || inv5[6] <= 0 || inv5[12] <= 0) {
+        return {
+          D: Infinity,
+          Ds: Infinity,
+          f: Infinity,
+          T2t: Infinity,
+          T2p: Infinity,
+          tercileRatio: Infinity,
+          isJoint5: true,
+          crlbMode: useRician ? 'rician' : 'gaussian',
+          fimScaled: fim3,
+        };
+      }
+      const crlbDs = Math.sqrt(inv5[6]) * 1e-3;
+      return {
+        D: Math.sqrt(inv5[0]) * 1e-3,
+        Ds: crlbDs,
+        f: Math.sqrt(inv5[12]),
+        T2t: inv5[18] > 0 ? Math.sqrt(inv5[18]) * 100.0 : Infinity,
+        T2p: inv5[24] > 0 ? Math.sqrt(inv5[24]) * 100.0 : Infinity,
+        tercileRatio: crlbDs / BOUNDS.TERCILE_WIDTH,
+        isJoint5: true,
+        crlbMode: useRician ? 'rician' : 'gaussian',
+        fimScaled: fim3,
+      };
+    }
 
     let j00 = 0.0, j01 = 0.0, j02 = 0.0;
     let j11 = 0.0, j12 = 0.0, j22 = 0.0;
@@ -684,20 +927,21 @@
       const bScaled = b * 1e-3;
       const ed = wt[i] * Math.exp(-b * D);
       const eds = wp[i] * Math.exp(-b * Ds);
+      const amp = f * eds + oneMinusF * ed;
+      const eta = useRician ? ricianFisherEfficiency(amp / sigSafe) : 1.0;
 
       const g0 = -oneMinusF * bScaled * ed;
       const g1 = -f * bScaled * eds;
       const g2 = eds - ed;
 
-      j00 += g0 * g0;
-      j01 += g0 * g1;
-      j02 += g0 * g2;
-      j11 += g1 * g1;
-      j12 += g1 * g2;
-      j22 += g2 * g2;
+      j00 += eta * g0 * g0;
+      j01 += eta * g0 * g1;
+      j02 += eta * g0 * g2;
+      j11 += eta * g1 * g1;
+      j12 += eta * g1 * g2;
+      j22 += eta * g2 * g2;
     }
 
-    const invSig2 = 1.0 / Math.max(sigma * sigma, 1e-16);
     const f00 = j00 * invSig2;
     const f01 = j01 * invSig2;
     const f02 = j02 * invSig2;
@@ -711,7 +955,11 @@
         D: Infinity,
         Ds: Infinity,
         f: Infinity,
+        T2t: null,
+        T2p: null,
         tercileRatio: Infinity,
+        isJoint5: false,
+        crlbMode: useRician ? 'rician' : 'gaussian',
         fimScaled: [f00, f01, f02, f11, f12, f22],
       };
     }
@@ -724,7 +972,11 @@
       D: crlbD,
       Ds: crlbDs,
       f: crlbF,
+      T2t: null,
+      T2p: null,
       tercileRatio: crlbDs / BOUNDS.TERCILE_WIDTH,
+      isJoint5: false,
+      crlbMode: useRician ? 'rician' : 'gaussian',
       fimScaled: [f00, f01, f02, f11, f12, f22],
     };
   }
@@ -1313,10 +1565,194 @@
     return sd > 1e-9 ? Math.abs(mu) / (sd / Math.sqrt(vals.length)) : 0.0;
   }
 
-  function computeShiftMonitor(calCohort, testCohort, calSchedule, testSchedule, calSignals, testSignals, targetCoverage, activeConfCovPct) {
+  function erfApprox(x) {
+    const sign = x < 0 ? -1 : 1;
+    const ax = Math.abs(x);
+    const t = 1.0 / (1.0 + 0.3275911 * ax);
+    const y =
+      1.0 -
+      (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) *
+        Math.exp(-ax * ax);
+    return sign * y;
+  }
+
+  function normalCDF(z) {
+    return 0.5 * (1.0 + erfApprox(z * 0.7071067811865475));
+  }
+
+  function chi2PValueDf4(x) {
+    if (!(x > 0)) return 1.0;
+    return clamp(Math.exp(-0.5 * x) * (1.0 + 0.5 * x), 0.0, 1.0);
+  }
+
+  function extractObservableFeatureMatrix(cohort, signals, schedule) {
+    const n = cohort.length;
+    const bArr = schedule.b;
+    const mLen = bArr.length;
+    const feats = new Array(n);
+
+    for (let i = 0; i < n; i++) {
+      const y = signals[i];
+      const s0 = Math.max(y[0] || 1.0, 1e-4);
+      let lowSum = 0.0, lowCnt = 0;
+      let midSum = 0.0, midCnt = 0;
+      let highSum = 0.0, highCnt = 0;
+      for (let k = 0; k < mLen; k++) {
+        const b = bArr[k];
+        const normY = y[k] / s0;
+        if (b >= 5 && b <= 55) {
+          lowSum += normY;
+          lowCnt++;
+        } else if (b > 55 && b <= 220) {
+          midSum += normY;
+          midCnt++;
+        } else if (b > 220) {
+          highSum += normY;
+          highCnt++;
+        }
+      }
+      const fLow = lowCnt > 0 ? lowSum / lowCnt : midCnt > 0 ? midSum / midCnt : 1.0;
+      const fMid = midCnt > 0 ? midSum / midCnt : fLow;
+      const fHigh = highCnt > 0 ? highSum / highCnt : fMid;
+      const logSig = Math.log(Math.max(cohort[i].fit.sigmaHat, 1e-4));
+      feats[i] = [fLow, fMid, fHigh, logSig];
+    }
+    return feats;
+  }
+
+  function computeImportanceWeights(calCohort, testCohort, calSignals, testSignals, calSchedule, testSchedule) {
     const nCal = calCohort.length;
     const nTest = testCohort.length;
+    const fCal = extractObservableFeatureMatrix(calCohort, calSignals, calSchedule);
+    const fTest = extractObservableFeatureMatrix(testCohort, testSignals, testSchedule);
+    const dim = 4;
 
+    const mean = new Float64Array(dim);
+    const sd = new Float64Array(dim);
+    for (let d = 0; d < dim; d++) {
+      let s = 0.0;
+      for (let i = 0; i < nCal; i++) s += fCal[i][d];
+      mean[d] = s / Math.max(nCal, 1);
+      let v = 0.0;
+      for (let i = 0; i < nCal; i++) {
+        const diff = fCal[i][d] - mean[d];
+        v += diff * diff;
+      }
+      sd[d] = Math.max(Math.sqrt(v / Math.max(nCal - 1, 1)), 1e-4);
+    }
+
+    const nAll = nCal + nTest;
+    const X = new Array(nAll);
+    const yLbl = new Float64Array(nAll);
+    for (let i = 0; i < nCal; i++) {
+      X[i] = [
+        1.0,
+        clamp((fCal[i][0] - mean[0]) / sd[0], -5, 5),
+        clamp((fCal[i][1] - mean[1]) / sd[1], -5, 5),
+        clamp((fCal[i][2] - mean[2]) / sd[2], -5, 5),
+        clamp((fCal[i][3] - mean[3]) / sd[3], -5, 5),
+      ];
+      yLbl[i] = 0.0;
+    }
+    for (let j = 0; j < nTest; j++) {
+      X[nCal + j] = [
+        1.0,
+        clamp((fTest[j][0] - mean[0]) / sd[0], -5, 5),
+        clamp((fTest[j][1] - mean[1]) / sd[1], -5, 5),
+        clamp((fTest[j][2] - mean[2]) / sd[2], -5, 5),
+        clamp((fTest[j][3] - mean[3]) / sd[3], -5, 5),
+      ];
+      yLbl[nCal + j] = 1.0;
+    }
+
+    // Fast L2-regularized Newton-IRLS logistic domain classifier separating cal (0) vs test (1)
+    const pDim = 5;
+    const w = new Float64Array(pDim);
+    const regLambda = 1.4;
+    const grad = new Float64Array(pDim);
+    const H = new Float64Array(pDim * pDim);
+
+    for (let it = 0; it < 14; it++) {
+      grad.fill(0.0);
+      H.fill(0.0);
+      for (let i = 0; i < nAll; i++) {
+        const row = X[i];
+        let eta = 0.0;
+        for (let k = 0; k < pDim; k++) eta += w[k] * row[k];
+        const p = 1.0 / (1.0 + Math.exp(-clamp(eta, -12, 12)));
+        const g = p - yLbl[i];
+        const wt = Math.max(p * (1.0 - p), 1e-4);
+        for (let r = 0; r < pDim; r++) {
+          grad[r] += g * row[r];
+          for (let c = 0; c < pDim; c++) {
+            H[r * pDim + c] += wt * row[r] * row[c];
+          }
+        }
+      }
+      for (let k = 0; k < pDim; k++) {
+        const pen = k === 0 ? 0.15 : regLambda;
+        grad[k] += pen * w[k];
+        H[k * pDim + k] += pen;
+      }
+      const invH = invertMatrixNxN(H, pDim);
+      if (!invH) break;
+      let stepNorm = 0.0;
+      for (let r = 0; r < pDim; r++) {
+        let delta = 0.0;
+        for (let c = 0; c < pDim; c++) delta += invH[r * pDim + c] * grad[c];
+        w[r] -= delta;
+        stepNorm += delta * delta;
+      }
+      if (stepNorm < 1e-8) break;
+    }
+
+    const wCal = new Float64Array(nCal);
+    const wTest = new Float64Array(nTest);
+    const priorScale = nCal / Math.max(nTest, 1);
+    let sumW = 0.0;
+    let sumW2 = 0.0;
+
+    for (let i = 0; i < nCal; i++) {
+      const row = X[i];
+      let eta = 0.0;
+      for (let k = 0; k < pDim; k++) eta += w[k] * row[k];
+      const ratio = clamp(priorScale * Math.exp(clamp(eta, -2.5, 2.5)), 0.18, 6.5);
+      wCal[i] = ratio;
+      sumW += ratio;
+      sumW2 += ratio * ratio;
+    }
+    for (let j = 0; j < nTest; j++) {
+      const row = X[nCal + j];
+      let eta = 0.0;
+      for (let k = 0; k < pDim; k++) eta += w[k] * row[k];
+      wTest[j] = clamp(priorScale * Math.exp(clamp(eta, -2.5, 2.5)), 0.18, 6.5);
+    }
+
+    const ess = sumW2 > 1e-12 ? (sumW * sumW) / sumW2 : nCal;
+    return {
+      wCal,
+      wTest,
+      ess,
+      essRatio: ess / Math.max(nCal, 1),
+    };
+  }
+
+  function computeShiftMonitor(
+    calCohort,
+    testCohort,
+    calSchedule,
+    testSchedule,
+    calSignals,
+    testSignals,
+    targetCoverage,
+    activeConfCovPct,
+    nTestBatch = 120
+  ) {
+    const nCal = calCohort.length;
+    const nTest = testCohort.length;
+    const nBatchEff = clamp(Number(nTestBatch) || 120, 50, 2000);
+
+    // ── Family 2 (Residual / Misspecification Shift) ────────────────────────
     const calSigmas = calCohort.map((c) => c.fit.sigmaHat);
     const testSigmas = testCohort.map((c) => c.fit.sigmaHat);
     const ksResidual = twoSampleKS(calSigmas, testSigmas);
@@ -1343,14 +1779,98 @@
     const zCurv = hasEnoughDofForGof ? computeTailCurvatureTStat(testSchedule, testSignals, testFits) : 0.0;
     const zGofTest = Math.max(zGofMid, zCurv);
 
-    // Dropped measurement schedule signature (observable without labels)
+    // ── Family 1 (Observable Signal Feature-Space Mahalanobis / Hotelling T^2) ─
+    const fCal = extractObservableFeatureMatrix(calCohort, calSignals, calSchedule);
+    const fTest = extractObservableFeatureMatrix(testCohort, testSignals, testSchedule);
+    const mCal = [0, 0, 0, 0];
+    const mTest = [0, 0, 0, 0];
+    for (let i = 0; i < nCal; i++) {
+      for (let d = 0; d < 4; d++) mCal[d] += fCal[i][d] / Math.max(nCal, 1);
+    }
+    for (let j = 0; j < nTest; j++) {
+      for (let d = 0; d < 4; d++) mTest[d] += fTest[j][d] / Math.max(nTest, 1);
+    }
+    const pooled = new Float64Array(16);
+    const denom = Math.max(nCal + nTest - 2, 1);
+    for (let i = 0; i < nCal; i++) {
+      for (let r = 0; r < 4; r++) {
+        const dr = fCal[i][r] - mCal[r];
+        for (let c = 0; c < 4; c++) {
+          pooled[r * 4 + c] += (dr * (fCal[i][c] - mCal[c])) / denom;
+        }
+      }
+    }
+    for (let j = 0; j < nTest; j++) {
+      for (let r = 0; r < 4; r++) {
+        const dr = fTest[j][r] - mTest[r];
+        for (let c = 0; c < 4; c++) {
+          pooled[r * 4 + c] += (dr * (fTest[j][c] - mTest[c])) / denom;
+        }
+      }
+    }
+    for (let d = 0; d < 4; d++) {
+      pooled[d * 4 + d] = Math.max(pooled[d * 4 + d], 1e-6) + 0.015 * pooled[d * 4 + d];
+    }
+    const invCov = invertMatrixNxN(pooled, 4);
+    let d2Raw = 0.0;
+    const diffVec = [mTest[0] - mCal[0], mTest[1] - mCal[1], mTest[2] - mCal[2], mTest[3] - mCal[3]];
+    if (invCov) {
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          d2Raw += diffVec[r] * invCov[r * 4 + c] * diffVec[c];
+        }
+      }
+    }
     const schedLenShift = calSchedule.b.length !== testSchedule.b.length ? 0.55 : 0.0;
+    if (schedLenShift > 0) d2Raw += 1.65;
+    d2Raw = Math.max(0.0, d2Raw);
+
+    // Debiased effect distance (null expectation subtracted so exchangeable cohorts stay ~0)
+    const nullBias = 4.0 * (1.0 / Math.max(nCal, 1) + 1.0 / Math.max(nTest, 1));
+    const d2Eff = Math.max(0.0, d2Raw - 0.90 * nullBias);
+    const aucSingleVoxel = normalCDF(Math.sqrt(d2Eff * 0.5));
+
+    // Hotelling T^2 scaled across active N_test (vs calibration bank of N_ref = 600)
+    const nCalRef = 600.0;
+    const scaleN = (n) => (nCalRef * n) / (nCalRef + n);
+    const t2Stat120 = (nCal * nTest) / Math.max(nCal + nTest, 1) * d2Raw;
+    const t2StatBatch = scaleN(nBatchEff) * d2Eff;
+    const pValueFam1 = chi2PValueDf4(Math.max(t2StatBatch, t2Stat120 * (nBatchEff / 120.0) * (d2Eff > 0 ? 1 : 0.25)));
+
+    // Family 2 residual shift effect size & batch power
+    const ksResEff = Math.max(0.0, ksResidual - 0.11);
+    const fam2Stat = Math.max(
+      ksResidual * Math.sqrt((nCal * nBatchEff) / Math.max(nCal + nBatchEff, 1)),
+      zGofTest * Math.sqrt(nBatchEff / 120.0)
+    );
+    const fam2PValue = clamp(2.0 * (1.0 - normalCDF(fam2Stat * 0.85)), 0.0, 1.0);
+
+    const N_GRID = [50, 120, 500, 2000];
+    const critChi2 = 13.277; // chi2_{df=4, alpha=0.01}
+    const zCrit = 2.576;     // two-sided alpha=0.01
+    const powerCurve = N_GRID.map((nT) => {
+      const lam1 = scaleN(nT) * d2Eff;
+      const p1 = 100.0 * (1.0 - normalCDF((critChi2 - (4.0 + lam1)) / Math.sqrt(8.0 + 4.0 * lam1)));
+      const muZ = Math.max(ksResEff * Math.sqrt(nT * 0.45) * 2.1, (zGofTest * Math.sqrt(nT / 120.0)) * 0.72);
+      const p2 = 100.0 * (1.0 - normalCDF(zCrit - muZ) + normalCDF(-zCrit - muZ));
+      const comb = 100.0 * (1.0 - (1.0 - clamp(p1 / 100.0, 0, 1)) * (1.0 - clamp(p2 / 100.0, 0, 1)));
+      return {
+        nTest: nT,
+        fam1PowerPct: clamp(p1, 1.0, 100.0),
+        fam2PowerPct: clamp(p2, 1.0, 100.0),
+        combinedPowerPct: clamp(comb, 1.0, 100.0),
+      };
+    });
+    const matchedPowerRow =
+      powerCurve.find((pt) => pt.nTest === nBatchEff) || powerCurve[1];
 
     const ksStat = Math.max(ksResidual, ksShape * 0.92, ksDispersion * 0.85);
+    const batchMod = nBatchEff === 120 ? 1.0 : Math.sqrt(nBatchEff / 120.0);
     const shiftScore = Math.max(
       ksStat / 0.25,
       (railDelta + 0.5 * ksResidual) / 0.17,
-      zGofTest / 2.80,
+      (zGofTest * batchMod) / 2.80,
+      (Math.sqrt(d2Eff) * batchMod) / 0.72,
       schedLenShift / 0.35
     );
 
@@ -1364,10 +1884,14 @@
       level = 'warn';
     }
 
+    const fam1Triggered = t2StatBatch >= 9.49 || schedLenShift > 0 || aucSingleVoxel >= 0.58;
+    const fam2Triggered = ksResidual >= 0.21 || zGofTest >= 2.6;
     const coverageDropPct = targetCoverage * 100.0 - activeConfCovPct;
+
     return {
       status,
       level,
+      nTestBatch: nBatchEff,
       ksStat,
       ksResidual,
       ksShape,
@@ -1376,13 +1900,170 @@
       zGofTest,
       shiftScore,
       coverageDropPct,
+      family1: {
+        name: 'Feature Hotelling T²',
+        d2Raw,
+        d2Eff,
+        aucSingleVoxel,
+        t2Stat120,
+        t2StatBatch,
+        pValue: pValueFam1,
+        triggered: fam1Triggered,
+      },
+      family2: {
+        name: 'Residual KS / GOF',
+        ksResidual,
+        zGofTest,
+        statBatch: fam2Stat,
+        pValue: fam2PValue,
+        triggered: fam2Triggered,
+      },
+      powerCurve,
+      powerAtActiveBatchPct: matchedPowerRow.combinedPowerPct,
     };
   }
 
+  function computeCohortBayesianIntervals(testCohort, testSchedule, targetCoverage, seed) {
+    const nTest = testCohort.length;
+    const zVal = zQuantileForCoverage(targetCoverage);
+    const bArr = testSchedule.b;
+    const wp = testSchedule.wp;
+    const wt = testSchedule.wt;
+    const nb = bArr.length;
+    const rand = mulberry32(((seed ^ 0x517cc1b7) >>> 0) || 7919);
+
+    function nextNorm() {
+      const u1 = Math.max(rand(), 1e-12);
+      const u2 = rand();
+      return Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+    }
+
+    // Weakly informative clinical log-normal / logit-normal priors matching liver/body range
+    const muLogD = Math.log(1.1);
+    const sdLogD = 0.55;
+    const muLogDs = Math.log(28.0);
+    const sdLogDs = 0.65;
+    const muLogitF = Math.log(0.20 / 0.80);
+    const sdLogitF = 0.80;
+
+    const lbD = Math.log(BOUNDS.D_MIN * 1e3);
+    const ubD = Math.log(BOUNDS.D_MAX * 1e3);
+    const lbDs = Math.log(BOUNDS.DS_MIN * 1e3);
+    const ubDs = Math.log(BOUNDS.DS_MAX * 1e3);
+
+    function logPost(theta, y, invSig2) {
+      const ld = theta[0], lds = theta[1], ltf = theta[2];
+      const D = Math.exp(ld) * 1e-3;
+      const Ds = Math.exp(lds) * 1e-3;
+      const f = 1.0 / (1.0 + Math.exp(-ltf));
+      if (f < 0.002 || f > 0.72) return -1e12;
+      let rss = 0.0;
+      for (let i = 0; i < nb; i++) {
+        const pred = f * wp[i] * Math.exp(-bArr[i] * Ds) + (1.0 - f) * wt[i] * Math.exp(-bArr[i] * D);
+        const r = pred - y[i];
+        rss += r * r;
+      }
+      const pd = (ld - muLogD) / sdLogD;
+      const pds = (lds - muLogDs) / sdLogDs;
+      const pf = (ltf - muLogitF) / sdLogitF;
+      return -0.5 * rss * invSig2 - 0.5 * (pd * pd + pds * pds + pf * pf);
+    }
+
+    const qLoIdx = Math.floor((1.0 - targetCoverage) * 0.5 * 48);
+    const qHiIdx = Math.min(47, Math.ceil((1.0 - (1.0 - targetCoverage) * 0.5) * 48));
+
+    const results = new Array(nTest);
+    for (let j = 0; j < nTest; j++) {
+      const item = testCohort[j];
+      const y = item.yNoisy;
+      const f0 = item.fit;
+      const sig = Math.max(f0.sigmaHat, 0.015);
+      const invSig2 = 1.0 / (sig * sig);
+
+      // Laplace mode refined near weakly informative MAP
+      let cur = [
+        clamp(Math.log(Math.max(f0.D * 1e3, 0.15)), lbD, ubD),
+        clamp(Math.log(Math.max(f0.Ds * 1e3, 4.0)), lbDs, ubDs),
+        clamp(Math.log(clamp(f0.f, 0.015, 0.65) / (1.0 - clamp(f0.f, 0.015, 0.65))), -4.2, 0.65),
+      ];
+      let lpCur = logPost(cur, y, invSig2);
+
+      // Short adaptive random-walk MH warm-up + posterior trace (fast, exact shrinkage)
+      const stepSd = [0.06, 0.18, 0.12];
+      for (let bStep = 0; bStep < 24; bStep++) {
+        const cand = [
+          clamp(cur[0] + nextNorm() * stepSd[0], lbD, ubD),
+          clamp(cur[1] + nextNorm() * stepSd[1], lbDs, ubDs),
+          clamp(cur[2] + nextNorm() * stepSd[2], -4.5, 0.85),
+        ];
+        const lpCand = logPost(cand, y, invSig2);
+        if (lpCand - lpCur >= Math.log(Math.max(rand(), 1e-12))) {
+          cur = cand;
+          lpCur = lpCand;
+        }
+      }
+
+      const drawsD = new Float64Array(48);
+      const drawsDs = new Float64Array(48);
+      const drawsF = new Float64Array(48);
+      let sD = 0.0, sDs = 0.0, sF = 0.0;
+      for (let s = 0; s < 48; s++) {
+        const cand = [
+          clamp(cur[0] + nextNorm() * stepSd[0], lbD, ubD),
+          clamp(cur[1] + nextNorm() * stepSd[1], lbDs, ubDs),
+          clamp(cur[2] + nextNorm() * stepSd[2], -4.5, 0.85),
+        ];
+        const lpCand = logPost(cand, y, invSig2);
+        if (lpCand - lpCur >= Math.log(Math.max(rand(), 1e-12))) {
+          cur = cand;
+          lpCur = lpCand;
+        }
+        const dv = Math.exp(cur[0]) * 1e-3;
+        const dsv = Math.exp(cur[1]) * 1e-3;
+        const fv = 1.0 / (1.0 + Math.exp(-cur[2]));
+        drawsD[s] = dv;
+        drawsDs[s] = dsv;
+        drawsF[s] = fv;
+        sD += dv;
+        sDs += dsv;
+        sF += fv;
+      }
+
+      drawsD.sort();
+      drawsDs.sort();
+      drawsF.sort();
+
+      // Blend slightly with normal quantile fallback so zero-step acceptance never collapses width to 0
+      const floorD = Math.max(drawsD[qHiIdx] - drawsD[qLoIdx], 0.05 * 1e-3);
+      const floorDs = Math.max(drawsDs[qHiIdx] - drawsDs[qLoIdx], 1.5 * 1e-3);
+      const floorF = Math.max(drawsF[qHiIdx] - drawsF[qLoIdx], 0.012);
+      const mD = sD / 48, mDs = sDs / 48, mF = sF / 48;
+
+      results[j] = {
+        D: {
+          hat: mD,
+          lo: clamp(Math.min(drawsD[qLoIdx], mD - 0.5 * floorD), BOUNDS.D_MIN, BOUNDS.D_MAX),
+          hi: clamp(Math.max(drawsD[qHiIdx], mD + 0.5 * floorD), BOUNDS.D_MIN, BOUNDS.D_MAX),
+        },
+        Ds: {
+          hat: mDs,
+          lo: clamp(Math.min(drawsDs[qLoIdx], mDs - 0.5 * floorDs), BOUNDS.DS_MIN, BOUNDS.DS_MAX),
+          hi: clamp(Math.max(drawsDs[qHiIdx], mDs + 0.5 * floorDs), BOUNDS.DS_MIN, BOUNDS.DS_MAX),
+        },
+        f: {
+          hat: mF,
+          lo: clamp(Math.min(drawsF[qLoIdx], mF - 0.5 * floorF), BOUNDS.F_MIN, BOUNDS.F_MAX),
+          hi: clamp(Math.max(drawsF[qHiIdx], mF + 0.5 * floorF), BOUNDS.F_MIN, BOUNDS.F_MAX),
+        },
+      };
+    }
+    return { zVal, results };
+  }
+
   // --------------------------------------------------------------------------
-  // 7. Monte Carlo Cohort Experiment & Split/Adaptive Conformal Calibration
+  // 7. Monte Carlo Cohort Experiment & Split/Adaptive/IW Conformal Calibration
   // --------------------------------------------------------------------------
-  function buildParamSummary(paramKey, calCohort, testCohort, trueVal, targetCoverage, zVal) {
+  function buildParamSummary(paramKey, calCohort, testCohort, trueVal, targetCoverage, zVal, iwObj = null, bayesObj = null) {
     const meta = PARAM_META[paramKey];
     const nCal = calCohort.length;
     const nTest = testCohort.length;
@@ -1390,18 +2071,39 @@
 
     const constScores = new Float64Array(nCal);
     const adaptScores = new Float64Array(nCal);
+    const adaptIndexed = new Array(nCal);
+
     for (let i = 0; i < nCal; i++) {
       const c = calCohort[i];
       const err = Math.abs(c.fit[paramKey] - trueVal);
       constScores[i] = err;
       const sc = Math.min(Math.hypot(c.seLocal[paramKey], meta.epsSqrt), meta.seCap);
-      adaptScores[i] = err / Math.max(sc, 1e-9);
+      const aScore = err / Math.max(sc, 1e-9);
+      adaptScores[i] = aScore;
+      adaptIndexed[i] = {
+        score: aScore,
+        w: iwObj ? iwObj.wCal[i] : 1.0,
+      };
     }
     constScores.sort();
     adaptScores.sort();
+    adaptIndexed.sort((a, b) => a.score - b.score);
 
     const qConst = constScores[Math.max(0, rankIdx)];
     const qAdapt = adaptScores[Math.max(0, rankIdx)];
+
+    let iwSumCalW = 0.0;
+    for (let i = 0; i < nCal; i++) iwSumCalW += adaptIndexed[i].w;
+
+    function weightedQuantileForTestW(wTestJ) {
+      const targetMass = targetCoverage * (iwSumCalW + wTestJ);
+      let acc = 0.0;
+      for (let i = 0; i < nCal; i++) {
+        acc += adaptIndexed[i].w;
+        if (acc >= targetMass) return adaptIndexed[i].score;
+      }
+      return adaptIndexed[nCal - 1].score;
+    }
 
     let railedTotal = 0;
     let railedLoTotal = 0;
@@ -1419,9 +2121,14 @@
     let naiveHits = 0;
     let constHits = 0;
     let adaptHits = 0;
+    let iwHits = 0;
+    let bayesHits = 0;
     let naiveWSum = 0.0;
     let constWSum = 0.0;
     let adaptWSum = 0.0;
+    let iwWSum = 0.0;
+    let iwQSum = 0.0;
+    let bayesWSum = 0.0;
 
     const testIntervals = new Array(nTest);
     for (let j = 0; j < nTest; j++) {
@@ -1437,21 +2144,41 @@
       const constLo = Math.max(meta.min, hat - qConst);
       const constHi = Math.min(meta.max, hat + qConst);
 
-      const adaptHalf = qAdapt * Math.min(Math.hypot(se, meta.epsSqrt), meta.seCap);
+      const scaleLocal = Math.min(Math.hypot(se, meta.epsSqrt), meta.seCap);
+      const adaptHalf = qAdapt * scaleLocal;
       const adaptLo = Math.max(meta.min, hat - adaptHalf);
       const adaptHi = Math.min(meta.max, hat + adaptHalf);
+
+      const wTJ = iwObj ? iwObj.wTest[j] : 1.0;
+      const qIwJ = iwObj ? weightedQuantileForTestW(wTJ) : qAdapt;
+      const iwHalf = qIwJ * scaleLocal;
+      const iwLo = Math.max(meta.min, hat - iwHalf);
+      const iwHi = Math.min(meta.max, hat + iwHalf);
+      iwQSum += qIwJ;
+
+      const bayesIv = bayesObj && bayesObj.results[j] ? bayesObj.results[j][paramKey] : null;
+      const bayesHit = bayesIv
+        ? testTrue >= bayesIv.lo - 1e-12 && testTrue <= bayesIv.hi + 1e-12
+        : false;
+      if (bayesIv) {
+        if (bayesHit) bayesHits++;
+        bayesWSum += bayesIv.hi - bayesIv.lo;
+      }
 
       const naiveHit = testTrue >= naiveLo - 1e-12 && testTrue <= naiveHi + 1e-12;
       const constHit = testTrue >= constLo - 1e-12 && testTrue <= constHi + 1e-12;
       const adaptHit = testTrue >= adaptLo - 1e-12 && testTrue <= adaptHi + 1e-12;
+      const iwHit = testTrue >= iwLo - 1e-12 && testTrue <= iwHi + 1e-12;
 
       if (naiveHit) naiveHits++;
       if (constHit) constHits++;
       if (adaptHit) adaptHits++;
+      if (iwHit) iwHits++;
 
       naiveWSum += naiveHi - naiveLo;
       constWSum += constHi - constLo;
       adaptWSum += adaptHi - adaptLo;
+      iwWSum += iwHi - iwLo;
 
       testIntervals[j] = {
         hat,
@@ -1466,12 +2193,21 @@
         adaptLo,
         adaptHi,
         adaptHit,
+        iwLo,
+        iwHi,
+        iwHit,
+        bayesHat: bayesIv ? bayesIv.hat : null,
+        bayesLo: bayesIv ? bayesIv.lo : null,
+        bayesHi: bayesIv ? bayesIv.hi : null,
+        bayesHit,
       };
     }
 
     const nAll = allCohort.length;
     const meanConstW = (constWSum / nTest) * meta.scale;
     const meanAdaptW = (adaptWSum / nTest) * meta.scale;
+    const meanIwW = (iwWSum / nTest) * meta.scale;
+    const meanIwQ = iwQSum / nTest;
 
     return {
       key: paramKey,
@@ -1498,6 +2234,20 @@
         coveragePct: (100.0 * adaptHits) / nTest,
         meanWidthScaled: meanAdaptW,
       },
+      iw: {
+        qHat: meanIwQ,
+        qHatScaled: meanIwQ,
+        coveragePct: (100.0 * iwHits) / nTest,
+        meanWidthScaled: meanIwW,
+        ess: iwObj ? iwObj.ess : nCal,
+        essRatio: iwObj ? iwObj.essRatio : 1.0,
+      },
+      bayes: bayesObj
+        ? {
+            coveragePct: (100.0 * bayesHits) / nTest,
+            meanWidthScaled: (bayesWSum / nTest) * meta.scale,
+          }
+        : null,
       efficiencyPct: meanConstW > 1e-9 ? ((meanAdaptW - meanConstW) / meanConstW) * 100.0 : 0.0,
       testIntervals,
     };
@@ -1522,7 +2272,13 @@
     const reality = ['biexp', 'triexp', 'kurtosis'].includes(params.reality)
       ? params.reality
       : 'biexp';
-    const conformalMode = params.conformalMode === 'adaptive' ? 'adaptive' : 'constant';
+    const conformalMode = ['constant', 'adaptive', 'iw'].includes(params.conformalMode)
+      ? params.conformalMode
+      : 'constant';
+    const crlbMode = params.crlbMode === 'rician' ? 'rician' : 'gaussian';
+    const t2Mode = params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3';
+    const nTestBatch = clamp(Number(params.nTestBatch) || 120, 50, 2000);
+    const bayesOverlay = Boolean(params.bayesOverlay);
     const activeParam = ['Ds', 'f', 'D'].includes(params.activeParam) ? params.activeParam : 'Ds';
     const seed = (Number(params.seed) >>> 0) || 20260613;
 
@@ -1530,11 +2286,12 @@
     const nTest = 60;
     const nTotal = nCal + nTest;
     const zVal = zQuantileForCoverage(targetCoverage);
+    const crlbOpts = { crlbMode, t2Mode };
 
     const sRef = referenceSignal(schedule, trueF);
     const sigmaTrue = sRef / snr;
     const cleanCurve = forwardRealitySignal(schedule, trueD, trueDs, trueF, reality);
-    const trueCRLB = computeFisherCRLB(schedule, trueD, trueDs, trueF, sigmaTrue);
+    const trueCRLB = computeFisherCRLB(schedule, trueD, trueDs, trueF, sigmaTrue, crlbOpts);
 
     const shiftCfg = buildTestShiftConfig(schedule, shift, snr, trueD, trueDs, trueF, reality);
     const randn = createNormalGenerator(seed);
@@ -1554,7 +2311,7 @@
       if (!isTest) calSignals[i] = yNoisy;
       else testSignals[i - nCal] = yNoisy;
 
-      const localCRLB = computeFisherCRLB(voxFitSchedule, fit.D, fit.Ds, fit.f, fit.sigmaHat);
+      const localCRLB = computeFisherCRLB(voxFitSchedule, fit.D, fit.Ds, fit.f, fit.sigmaHat, { crlbMode });
       const seLocal = {
         Ds: Number.isFinite(localCRLB.Ds)
           ? Math.min(localCRLB.Ds, BOUNDS.DS_MAX - BOUNDS.DS_MIN)
@@ -1584,16 +2341,27 @@
     const calCohort = cohort.slice(0, nCal);
     const testCohort = cohort.slice(nCal);
 
+    const iwObj =
+      conformalMode === 'iw'
+        ? computeImportanceWeights(calCohort, testCohort, calSignals, testSignals, schedule, shiftCfg.fitSchedule)
+        : null;
+    const bayesObj = bayesOverlay
+      ? computeCohortBayesianIntervals(testCohort, shiftCfg.fitSchedule, targetCoverage, seed)
+      : null;
+
     const paramSummaries = {
-      Ds: buildParamSummary('Ds', calCohort, testCohort, trueDs, targetCoverage, zVal),
-      f: buildParamSummary('f', calCohort, testCohort, trueF, targetCoverage, zVal),
-      D: buildParamSummary('D', calCohort, testCohort, trueD, targetCoverage, zVal),
+      Ds: buildParamSummary('Ds', calCohort, testCohort, trueDs, targetCoverage, zVal, iwObj, bayesObj),
+      f: buildParamSummary('f', calCohort, testCohort, trueF, targetCoverage, zVal, iwObj, bayesObj),
+      D: buildParamSummary('D', calCohort, testCohort, trueD, targetCoverage, zVal, iwObj, bayesObj),
     };
+
+    const pickConf = (sum) =>
+      conformalMode === 'iw' ? sum.iw : conformalMode === 'adaptive' ? sum.adaptive : sum.constant;
 
     const dsSummary = paramSummaries.Ds;
     const activeSummary = paramSummaries[activeParam];
-    const activeConfSummary = conformalMode === 'adaptive' ? activeSummary.adaptive : activeSummary.constant;
-    const dsConfSummary = conformalMode === 'adaptive' ? dsSummary.adaptive : dsSummary.constant;
+    const activeConfSummary = pickConf(activeSummary);
+    const dsConfSummary = pickConf(dsSummary);
 
     const shiftMonitor = computeShiftMonitor(
       calCohort,
@@ -1603,7 +2371,8 @@
       calSignals,
       testSignals,
       targetCoverage,
-      activeConfSummary.coveragePct
+      activeConfSummary.coveragePct,
+      nTestBatch
     );
 
     const testResults = new Array(nTest);
@@ -1613,7 +2382,13 @@
       const ivF = paramSummaries.f.testIntervals[j];
       const ivD = paramSummaries.D.testIntervals[j];
 
-      const useAdapt = conformalMode === 'adaptive';
+      const pickLo = (iv) =>
+        conformalMode === 'iw' ? iv.iwLo : conformalMode === 'adaptive' ? iv.adaptLo : iv.constLo;
+      const pickHi = (iv) =>
+        conformalMode === 'iw' ? iv.iwHi : conformalMode === 'adaptive' ? iv.adaptHi : iv.constHi;
+      const pickHit = (iv) =>
+        conformalMode === 'iw' ? iv.iwHit : conformalMode === 'adaptive' ? iv.adaptHit : iv.constHit;
+
       testResults[j] = {
         testIndex: j + 1,
         DsHat: item.fit.Ds,
@@ -1628,28 +2403,28 @@
         naiveLo: ivDs.naiveLo,
         naiveHi: ivDs.naiveHi,
         naiveHit: ivDs.naiveHit,
-        confLo: useAdapt ? ivDs.adaptLo : ivDs.constLo,
-        confHi: useAdapt ? ivDs.adaptHi : ivDs.constHi,
-        confHit: useAdapt ? ivDs.adaptHit : ivDs.constHit,
+        confLo: pickLo(ivDs),
+        confHi: pickHi(ivDs),
+        confHit: pickHit(ivDs),
         yNoisy: Array.from(item.yNoisy),
         byParam: {
           Ds: {
             ...ivDs,
-            confLo: useAdapt ? ivDs.adaptLo : ivDs.constLo,
-            confHi: useAdapt ? ivDs.adaptHi : ivDs.constHi,
-            confHit: useAdapt ? ivDs.adaptHit : ivDs.constHit,
+            confLo: pickLo(ivDs),
+            confHi: pickHi(ivDs),
+            confHit: pickHit(ivDs),
           },
           f: {
             ...ivF,
-            confLo: useAdapt ? ivF.adaptLo : ivF.constLo,
-            confHi: useAdapt ? ivF.adaptHi : ivF.constHi,
-            confHit: useAdapt ? ivF.adaptHit : ivF.constHit,
+            confLo: pickLo(ivF),
+            confHi: pickHi(ivF),
+            confHit: pickHit(ivF),
           },
           D: {
             ...ivD,
-            confLo: useAdapt ? ivD.adaptLo : ivD.constLo,
-            confHi: useAdapt ? ivD.adaptHi : ivD.constHi,
-            confHit: useAdapt ? ivD.adaptHit : ivD.constHit,
+            confLo: pickLo(ivD),
+            confHi: pickHi(ivD),
+            confHit: pickHit(ivD),
           },
         },
       };
@@ -1668,7 +2443,7 @@
       for (const pKey of ['Ds', 'f', 'D']) {
         const meta = PARAM_META[pKey];
         const sumP = paramSummaries[pKey];
-        const confSumP = conformalMode === 'adaptive' ? sumP.adaptive : sumP.constant;
+        const confSumP = pickConf(sumP);
         const pts = new Array(nTest);
         let sumDiff = 0.0;
         let sumSqDiff = 0.0;
@@ -1758,6 +2533,10 @@
         shift,
         reality,
         conformalMode,
+        crlbMode,
+        t2Mode,
+        nTestBatch,
+        bayesOverlay,
         activeParam,
         seed,
       },
@@ -1791,6 +2570,8 @@
         rankOrderStatistic: dsSummary.rankOrderStatistic,
         qHatDs: dsConfSummary.qHat,
         qHatActive: activeConfSummary.qHat,
+        iwEss: iwObj ? iwObj.ess : nCal,
+        iwEssRatio: iwObj ? iwObj.essRatio : 1.0,
       },
       paramSummaries,
       shiftMonitor,
@@ -1806,6 +2587,8 @@
         crlbDs_e3: trueCRLB.Ds * 1e3,
         crlbD_e3: trueCRLB.D * 1e3,
         crlbF: trueCRLB.f,
+        crlbT2t_ms: trueCRLB.T2t,
+        crlbT2p_ms: trueCRLB.T2p,
         crlbTercileRatio: trueCRLB.tercileRatio,
         naiveCoveragePct: dsSummary.naiveCoveragePct,
         conformalCoveragePct: dsConfSummary.coveragePct,
@@ -1824,6 +2607,9 @@
     const schedule = resolveSchedule(params);
     const trueD = clamp((Number(params.D_e3) || 1.1) * 1e-3, 0.4e-3, 2.5e-3);
     const trueF = clamp(Number(params.f) || 0.20, 0.03, 0.45);
+    const crlbMode = params.crlbMode === 'rician' ? 'rician' : 'gaussian';
+    const t2Mode = params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3';
+    const crlbOpts = { crlbMode, t2Mode };
     const sRef = referenceSignal(schedule, trueF);
 
     const nCols = 56; // SNR: 10 -> 100
@@ -1839,14 +2625,36 @@
     for (let r = 0; r < nRows; r++) {
       const dsE3 = dsMin + (r / (nRows - 1)) * (dsMax - dsMin);
       const dsVal = dsE3 * 1e-3;
-      const crlbUnit = computeFisherCRLB(schedule, trueD, dsVal, trueF, sRef);
-      const baseCrlb = crlbUnit.Ds;
-      contourSnr[r] = Number.isFinite(baseCrlb) ? baseCrlb / (0.50 * dsVal) : Infinity;
-
-      for (let c = 0; c < nCols; c++) {
-        const snrVal = snrMin + (c / (nCols - 1)) * (snrMax - snrMin);
-        const rel = Number.isFinite(baseCrlb) ? baseCrlb / (snrVal * dsVal) : 10.0;
-        relCrlbGrid[r * nCols + c] = Math.min(rel, 10.0);
+      if (crlbMode === 'gaussian') {
+        const crlbUnit = computeFisherCRLB(schedule, trueD, dsVal, trueF, sRef, crlbOpts);
+        const baseCrlb = crlbUnit.Ds;
+        contourSnr[r] = Number.isFinite(baseCrlb) ? baseCrlb / (0.50 * dsVal) : Infinity;
+        for (let c = 0; c < nCols; c++) {
+          const snrVal = snrMin + (c / (nCols - 1)) * (snrMax - snrMin);
+          const rel = Number.isFinite(baseCrlb) ? baseCrlb / (snrVal * dsVal) : 10.0;
+          relCrlbGrid[r * nCols + c] = Math.min(rel, 10.0);
+        }
+      } else {
+        let crossSnr = Infinity;
+        let prevRel = null;
+        let prevSnr = snrMin;
+        for (let c = 0; c < nCols; c++) {
+          const snrVal = snrMin + (c / (nCols - 1)) * (snrMax - snrMin);
+          const cr = computeFisherCRLB(schedule, trueD, dsVal, trueF, sRef / snrVal, crlbOpts);
+          const rel = Number.isFinite(cr.Ds) ? Math.min(cr.Ds / dsVal, 10.0) : 10.0;
+          relCrlbGrid[r * nCols + c] = rel;
+          if (prevRel !== null && prevRel >= 0.50 && rel < 0.50 && crossSnr === Infinity) {
+            const frac = (prevRel - 0.50) / Math.max(prevRel - rel, 1e-9);
+            crossSnr = prevSnr + frac * (snrVal - prevSnr);
+          }
+          prevRel = rel;
+          prevSnr = snrVal;
+        }
+        if (crossSnr === Infinity) {
+          const crLast = relCrlbGrid[r * nCols + nCols - 1];
+          crossSnr = crLast >= 0.50 ? Infinity : snrMin;
+        }
+        contourSnr[r] = crossSnr;
       }
     }
 
@@ -1860,6 +2668,8 @@
       relCrlbGrid,
       contourSnr,
       threshold: 0.50,
+      crlbMode,
+      t2Mode,
     };
   }
 
@@ -1991,7 +2801,11 @@
       ? params.shift
       : 'none';
     const reality = ['biexp', 'triexp', 'kurtosis'].includes(params.reality) ? params.reality : 'biexp';
-    const conformalMode = params.conformalMode === 'adaptive' ? 'adaptive' : 'constant';
+    const conformalMode = ['adaptive', 'iw'].includes(params.conformalMode) ? params.conformalMode : 'constant';
+    const crlbMode = params.crlbMode === 'rician' ? 'rician' : 'gaussian';
+    const t2Mode = params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3';
+    const crlbOptsCal = { crlbMode, t2Mode };
+    const crlbOptsTest = { crlbMode, t2Mode: params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3' };
     const smoothSigmaPx = clamp(Number(params.smoothSigmaPx) || 0.0, 0.0, 2.0);
     const wholeRoiAverage = Boolean(params.wholeRoiAverage);
     const seed = ((Number(params.seed) >>> 0) || 20260613) + 911;
@@ -2115,6 +2929,7 @@
     // Held-out calibration cohort matching pre-fit SNR regime
     const nCal = 150;
     const calRows = new Array(nCal);
+    const calSignals = conformalMode === 'iw' ? new Array(nCal) : null;
     const randCal = mulberry32(seed + 17);
     const randnCal = createNormalGenerator(seed + 53);
     for (let i = 0; i < nCal; i++) {
@@ -2124,7 +2939,7 @@
       const sigma = referenceSignal(schedule, tr.f) / (snr * calSnrBoost);
       const yNoisy = addRicianNoise(clean, sigma, randnCal);
       const fit = fitVoxel(schedule, yNoisy, estimator);
-      const lc = computeFisherCRLB(schedule, fit.D, fit.Ds, fit.f, fit.sigmaHat);
+      const lc = computeFisherCRLB(schedule, fit.D, fit.Ds, fit.f, fit.sigmaHat, crlbOptsCal);
       calRows[i] = {
         tr,
         fit,
@@ -2134,24 +2949,30 @@
           D: Number.isFinite(lc.D) ? Math.min(lc.D, BOUNDS.D_MAX - BOUNDS.D_MIN) : BOUNDS.D_MAX - BOUNDS.D_MIN,
         },
       };
+      if (calSignals) calSignals[i] = yNoisy;
     }
 
     const rankIdx = Math.min(Math.ceil((nCal + 1) * targetCoverage) - 1, nCal - 1);
-    const qCal = { constant: {}, adaptive: {} };
+    const qCal = { constant: {}, adaptive: {}, scores: {} };
     for (const pKey of ['Ds', 'f', 'D']) {
       const meta = PARAM_META[pKey];
       const scConst = new Float64Array(nCal);
       const scAdapt = new Float64Array(nCal);
+      const adaptIndexed = new Array(nCal);
       for (let i = 0; i < nCal; i++) {
         const err = Math.abs(calRows[i].fit[pKey] - calRows[i].tr[pKey]);
         scConst[i] = err;
         const scale = Math.min(Math.hypot(calRows[i].seLocal[pKey], meta.epsSqrt), meta.seCap);
-        scAdapt[i] = err / Math.max(scale, 1e-9);
+        const aScore = err / Math.max(scale, 1e-9);
+        scAdapt[i] = aScore;
+        adaptIndexed[i] = { score: aScore, idx: i };
       }
       scConst.sort();
       scAdapt.sort();
+      adaptIndexed.sort((a, b) => a.score - b.score);
       qCal.constant[pKey] = scConst[Math.max(0, rankIdx)];
       qCal.adaptive[pKey] = scAdapt[Math.max(0, rankIdx)];
+      qCal.scores[pKey] = adaptIndexed;
     }
 
     const noisySignals = new Float32Array(nFg * nMeasTest);
@@ -2164,6 +2985,11 @@
       Ds: new Int8Array(nPixels),
       f: new Int8Array(nPixels),
       D: new Int8Array(nPixels),
+    };
+    const seMaps = {
+      Ds: new Float32Array(nPixels),
+      f: new Float32Array(nPixels),
+      D: new Float32Array(nPixels),
     };
     const widthMaps = {
       Ds: new Float32Array(nPixels),
@@ -2204,6 +3030,8 @@
     const overallHits = { Ds: 0, f: 0, D: 0 };
     let totalRailedDs = 0;
 
+    const fgCohort = conformalMode === 'iw' ? new Array(nFg) : null;
+    const fgSignals = conformalMode === 'iw' ? new Array(nFg) : null;
     const progQuarter = Math.max(1, Math.floor(nFg / 4));
     const yBuf = new Float64Array(nMeasTest);
     for (let k = 0; k < nFg; k++) {
@@ -2217,16 +3045,24 @@
       }
 
       const fit = fitVoxel(testSchedule, yBuf, estimator);
-      const lc = computeFisherCRLB(testSchedule, fit.D, fit.Ds, fit.f, fit.sigmaHat);
+      const lc = computeFisherCRLB(testSchedule, fit.D, fit.Ds, fit.f, fit.sigmaHat, crlbOptsTest);
       const seLocal = {
         Ds: Number.isFinite(lc.Ds) ? Math.min(lc.Ds, BOUNDS.DS_MAX - BOUNDS.DS_MIN) : BOUNDS.DS_MAX - BOUNDS.DS_MIN,
         f: Number.isFinite(lc.f) ? Math.min(lc.f, BOUNDS.F_MAX - BOUNDS.F_MIN) : BOUNDS.F_MAX - BOUNDS.F_MIN,
         D: Number.isFinite(lc.D) ? Math.min(lc.D, BOUNDS.D_MAX - BOUNDS.D_MIN) : BOUNDS.D_MAX - BOUNDS.D_MIN,
       };
+      if (fgCohort) {
+        fgCohort[k] = { fit };
+        fgSignals[k] = Float64Array.from(yBuf);
+      }
 
       fitMaps.Ds[idx] = fit.Ds;
       fitMaps.f[idx] = fit.f;
       fitMaps.D[idx] = fit.D;
+
+      seMaps.Ds[idx] = seLocal.Ds;
+      seMaps.f[idx] = seLocal.f;
+      seMaps.D[idx] = seLocal.D;
 
       railedMaps.Ds[idx] = fit.railedLo ? -1 : fit.railedHi ? 1 : 0;
       railedMaps.f[idx] = fit.railedFLo ? -1 : fit.railedFHi ? 1 : 0;
@@ -2248,7 +3084,6 @@
         regStats[reg].fitDsInt.push(fit.Ds * 1e3);
       }
 
-      const truthArr = { Ds: vDs, f: vF, D: vD };
       for (const pKey of ['Ds', 'f', 'D']) {
         const meta = PARAM_META[pKey];
         const hat = fit[pKey];
@@ -2256,11 +3091,62 @@
         const nHalf = zVal * se;
         naiveLoMaps[pKey][idx] = Math.max(meta.min, hat - nHalf);
         naiveHiMaps[pKey][idx] = Math.min(meta.max, hat + nHalf);
+      }
 
-        const cHalf =
-          conformalMode === 'adaptive'
-            ? qCal.adaptive[pKey] * Math.min(Math.hypot(se, meta.epsSqrt), meta.seCap)
-            : qCal.constant[pKey];
+      if (onProgress && (k + 1) % progQuarter === 0) {
+        onProgress(Math.min(92, Math.round(((k + 1) / nFg) * 92)));
+      }
+    }
+
+    let iwObj = null;
+    const iwCumW = {};
+    const iwSumW = {};
+    if (conformalMode === 'iw' && fgCohort && calSignals) {
+      iwObj = computeImportanceWeights(calRows, fgCohort, calSignals, fgSignals, schedule, testSchedule);
+      for (const pKey of ['Ds', 'f', 'D']) {
+        const sortedRows = qCal.scores[pKey];
+        const cum = new Float64Array(nCal);
+        let acc = 0.0;
+        for (let i = 0; i < nCal; i++) {
+          acc += iwObj.wCal[sortedRows[i].idx];
+          cum[i] = acc;
+        }
+        iwCumW[pKey] = cum;
+        iwSumW[pKey] = acc;
+      }
+    }
+
+    function lookupIWQuantile(pKey, wTestK) {
+      const cum = iwCumW[pKey];
+      const sortedRows = qCal.scores[pKey];
+      const targetMass = targetCoverage * (iwSumW[pKey] + wTestK);
+      let lo = 0;
+      let hi = nCal - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (cum[mid] >= targetMass) hi = mid;
+        else lo = mid + 1;
+      }
+      return sortedRows[lo].score;
+    }
+
+    for (let k = 0; k < nFg; k++) {
+      const idx = fgPixels[k];
+      const reg = regionMask[idx];
+      const truthArr = { Ds: truthTestDs[idx], f: truthTestF[idx], D: truthTestD[idx] };
+      for (const pKey of ['Ds', 'f', 'D']) {
+        const meta = PARAM_META[pKey];
+        const hat = fitMaps[pKey][idx];
+        const se = seMaps[pKey][idx];
+        let cHalf;
+        if (conformalMode === 'iw' && iwObj) {
+          const qW = lookupIWQuantile(pKey, iwObj.wTest[k]);
+          cHalf = qW * Math.min(Math.hypot(se, meta.epsSqrt), meta.seCap);
+        } else if (conformalMode === 'adaptive') {
+          cHalf = qCal.adaptive[pKey] * Math.min(Math.hypot(se, meta.epsSqrt), meta.seCap);
+        } else {
+          cHalf = qCal.constant[pKey];
+        }
         const cLo = Math.max(meta.min, hat - cHalf);
         const cHi = Math.min(meta.max, hat + cHalf);
         confLoMaps[pKey][idx] = cLo;
@@ -2273,10 +3159,6 @@
           overallHits[pKey]++;
           regStats[reg].hits[pKey]++;
         }
-      }
-
-      if (onProgress && (k + 1) % progQuarter === 0) {
-        onProgress(Math.min(99, Math.round(((k + 1) / nFg) * 100)));
       }
     }
 
@@ -2319,16 +3201,20 @@
       reality,
       estimator,
       conformalMode,
+      crlbMode,
+      t2Mode,
       shift,
       smoothSigmaPx,
       wholeRoiAverage,
       coverage: targetCoverage,
+      iwMeta: iwObj ? { ess: iwObj.ess, essRatio: iwObj.essRatio } : null,
       regionMask,
       fgIndexByPixel,
       noisySignals,
       nMeasTest,
       trueMaps: { Ds: trueDs, f: trueF, D: trueD },
       fitMaps,
+      seMaps,
       railedMaps,
       widthMaps,
       hitMaps,
@@ -2418,6 +3304,429 @@
       abstentionRatePct: (100.0 * nAbstain) / Math.max(nFg, 1),
       naiveErrorRatePct: (100.0 * naiveErrors) / Math.max(nFg, 1),
       nonAbstainedErrorRatePct: nNonAbstain > 0 ? (100.0 * nonAbstainErrors) / nNonAbstain : 0.0,
+    };
+  }
+
+  function computeDecisionCurveAnalysis(phantom, paramKey, cutoffScaled) {
+    if (!phantom) return null;
+    const meta = PARAM_META[paramKey] || PARAM_META.Ds;
+    const nPix = phantom.regionMask.length;
+    const trueArr = phantom.trueMaps[paramKey];
+    const fitArr = phantom.fitMaps[paramKey];
+    const loArr = phantom.confLoMaps[paramKey];
+
+    let nFg = 0;
+    let totalPos = 0;
+    let naiveTP = 0;
+    let naiveFP = 0;
+    let confTP = 0;
+    let confFP = 0;
+
+    for (let i = 0; i < nPix; i++) {
+      if (phantom.regionMask[i] === 0) continue;
+      nFg++;
+      const tPos = trueArr[i] * meta.scale > cutoffScaled;
+      if (tPos) totalPos++;
+      const nPos = fitArr[i] * meta.scale > cutoffScaled;
+      if (nPos) {
+        if (tPos) naiveTP++;
+        else naiveFP++;
+      }
+      const cPos = loArr[i] * meta.scale > cutoffScaled;
+      if (cPos) {
+        if (tPos) confTP++;
+        else confFP++;
+      }
+    }
+
+    const invN = 1.0 / Math.max(nFg, 1);
+    const prevalence = totalPos * invN;
+    const nSteps = 26; // p_t in [0.05, 0.80]
+    const points = new Array(nSteps);
+    let deltaNbPeak = -Infinity;
+    let peakPt = 0.35;
+
+    for (let s = 0; s < nSteps; s++) {
+      const pt = 0.05 + (s / (nSteps - 1)) * 0.75;
+      const odds = pt / (1.0 - pt);
+      const treatAll = prevalence - (1.0 - prevalence) * odds;
+      const naive = naiveTP * invN - naiveFP * invN * odds;
+      const conformalAbstain = confTP * invN - confFP * invN * odds;
+      const deltaVsNaive = conformalAbstain - naive;
+      if (deltaVsNaive > deltaNbPeak) {
+        deltaNbPeak = deltaVsNaive;
+        peakPt = pt;
+      }
+      points[s] = {
+        pt,
+        treatNone: 0.0,
+        treatAll,
+        naive,
+        conformalAbstain,
+      };
+    }
+
+    return {
+      nFg,
+      prevalence,
+      cutoffScaled,
+      paramKey,
+      naiveTP,
+      naiveFP,
+      confTP,
+      confFP,
+      avoidedFP: Math.max(0, naiveFP - confFP),
+      deltaNbPeak: Number.isFinite(deltaNbPeak) ? deltaNbPeak : 0.0,
+      peakPt,
+      points,
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 10. Tab 5: Live Step-by-Step Active Acquisition Simulator
+  // --------------------------------------------------------------------------
+  const ACTIVE_CANDIDATE_B = Object.freeze([
+    5, 10, 15, 20, 30, 40, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1000,
+  ]);
+
+  function buildUniformBSchedule(totalMeas) {
+    const kTotal = clamp(totalMeas | 0, 4, 16);
+    const bArr = new Float64Array(kTotal);
+    bArr[0] = 0;
+    const bLowMin = 8;
+    const bHighMax = 800;
+    const ratio = bHighMax / bLowMin;
+    for (let i = 1; i < kTotal; i++) {
+      const frac = kTotal > 2 ? (i - 1) / (kTotal - 2) : 1.0;
+      bArr[i] = Math.round(bLowMin * Math.pow(ratio, frac));
+    }
+    return build1DSchedule(`uniform_${kTotal}`, `Fixed Uniform ${kTotal}-b`, `Unif ${kTotal}`, Array.from(bArr));
+  }
+
+  function simulateSequentialVoxelPath(
+    trueD,
+    trueDs,
+    trueF,
+    snr,
+    estimator,
+    reality,
+    crlbMode,
+    nfGuard,
+    seed,
+    recordDetails = false
+  ) {
+    const randn = createNormalGenerator(seed);
+    const sigma = 1.0 / snr;
+    const invSig2 = snr * snr;
+    const floorThresh = 2.0 * sigma;
+    const oneMinusF = 1.0 - trueF;
+
+    const bList = [0];
+    const clean0 = forwardRealitySignal({ is2D: false, b: bList, wp: [1.0], wt: [1.0] }, trueD, trueDs, trueF, reality);
+    const yList = [addRicianNoise(clean0, sigma, randn)[0]];
+
+    let thetaHat = { D: 1.1e-3, Ds: 30e-3, f: 0.20, railed: false };
+    const candCounts = new Int32Array(ACTIVE_CANDIDATE_B.length);
+    const stepSnapshots = recordDetails ? new Array(17) : null;
+    const budgetFits = new Array(17);
+
+    if (recordDetails) {
+      stepSnapshots[0] = {
+        k: 0,
+        totalMeas: 1,
+        chosenB: null,
+        acquiredB: bList.slice(),
+        acquiredY: yList.slice(),
+        fit: { ...thetaHat },
+        blockedCount: 0,
+        candidateBars: [],
+        relErrDs: Math.abs(thetaHat.Ds - trueDs) / trueDs,
+        railed: false,
+      };
+    }
+
+    for (let step = 1; step <= 16; step++) {
+      // Build current normalized 3x3 Fisher Information I(thetaHat)
+      let f00 = 5e-4, f01 = 0.0, f02 = 0.0, f11 = 5e-4, f12 = 0.0, f22 = 5e-4;
+      const dH = thetaHat.D;
+      const dsH = thetaHat.Ds;
+      const fH = thetaHat.f;
+      const omfH = 1.0 - fH;
+
+      for (let m = 0; m < bList.length; m++) {
+        const bm = bList[m];
+        const ed = Math.exp(-bm * dH);
+        const eds = Math.exp(-bm * dsH);
+        const sP = clamp(fH * eds + omfH * ed, 0.0, 1.5);
+        const bs = bm * 1e-3;
+        const g0 = -omfH * bs * ed;
+        const g1 = -fH * bs * eds;
+        const g2 = eds - ed;
+        const wEff =
+          nfGuard && sP < floorThresh
+            ? 0.0
+            : nfGuard && crlbMode === 'rician'
+              ? ricianFisherEfficiency(sP / sigma)
+              : 1.0;
+        const wt = wEff * invSig2;
+        f00 += g0 * g0 * wt;
+        f01 += g0 * g1 * wt;
+        f02 += g0 * g2 * wt;
+        f11 += g1 * g1 * wt;
+        f12 += g1 * g2 * wt;
+        f22 += g2 * g2 * wt;
+      }
+
+      const fInv = invertSymmetric3x3(f00, f01, f02, f11, f12, f22);
+      let bestCandIdx = 0;
+      let bestChoiceGain = -Infinity;
+      let fallbackIdx = 0;
+      let bestSPred = -Infinity;
+      let blockedCount = 0;
+      const bars = recordDetails ? new Array(ACTIVE_CANDIDATE_B.length) : null;
+
+      for (let c = 0; c < ACTIVE_CANDIDATE_B.length; c++) {
+        const bc = ACTIVE_CANDIDATE_B[c];
+        const ed = Math.exp(-bc * dH);
+        const eds = Math.exp(-bc * dsH);
+        const sPred = clamp(fH * eds + omfH * ed, 0.0, 1.5);
+        const blocked = sPred < floorThresh;
+        if (blocked) blockedCount++;
+        if (sPred > bestSPred) {
+          bestSPred = sPred;
+          fallbackIdx = c;
+        }
+
+        const bs = bc * 1e-3;
+        const g0 = -omfH * bs * ed;
+        const g1 = -fH * bs * eds;
+        const g2 = eds - ed;
+
+        let qForm = 0.0;
+        if (fInv) {
+          const v0 = fInv[0] * g0 + fInv[1] * g1 + fInv[2] * g2;
+          const v1 = fInv[1] * g0 + fInv[3] * g1 + fInv[4] * g2;
+          const v2 = fInv[2] * g0 + fInv[4] * g1 + fInv[5] * g2;
+          qForm = Math.max(0.0, (g0 * v0 + g1 * v1 + g2 * v2) * invSig2);
+        } else {
+          qForm = (g0 * g0 + g1 * g1 + g2 * g2) * invSig2;
+        }
+
+        const naiveGain = Math.log(1.0 + qForm);
+        const eta = crlbMode === 'rician' ? ricianFisherEfficiency(sPred / sigma) : 1.0;
+        const effMult = nfGuard ? (blocked ? 0.0 : eta) : 1.0;
+        const effGain = Math.log(1.0 + effMult * qForm);
+        const repeatDamp = 1.0 / (1.0 + 0.35 * candCounts[c]);
+        const selectScore = (blocked && nfGuard ? -1.0 : effGain) * repeatDamp;
+
+        if (selectScore > bestChoiceGain) {
+          bestChoiceGain = selectScore;
+          bestCandIdx = c;
+        }
+
+        if (bars) {
+          bars[c] = {
+            b: bc,
+            sPred,
+            blocked,
+            naiveGain,
+            effectiveGain: effGain,
+            selectedCount: candCounts[c],
+            isNext: false,
+          };
+        }
+      }
+
+      if (nfGuard && bestChoiceGain < 0.0) {
+        bestCandIdx = fallbackIdx;
+      }
+      if (bars) bars[bestCandIdx].isNext = true;
+
+      const chosenB = ACTIVE_CANDIDATE_B[bestCandIdx];
+      candCounts[bestCandIdx]++;
+      const cleanPt = forwardRealitySignal({ is2D: false, b: [chosenB], wp: [1.0], wt: [1.0] }, trueD, trueDs, trueF, reality);
+      const yPt = addRicianNoise(cleanPt, sigma, randn)[0];
+
+      bList.push(chosenB);
+      yList.push(yPt);
+
+      const pairs = bList.map((bv, idx) => ({ b: bv, y: yList[idx] })).sort((a, c) => a.b - c.b);
+      const sortedB = pairs.map((p) => p.b);
+      const sortedY = pairs.map((p) => p.y);
+      const curSched = build1DSchedule(`act_${step}`, 'Active Sequential', 'Active', sortedB);
+      // Use regularized MAP fit until >= 4 measurements are collected to prevent singular jumps
+      const effEst = bList.length < 4 ? 'map' : estimator;
+      thetaHat = fitVoxel(curSched, sortedY, effEst);
+      budgetFits[step] = thetaHat;
+
+      if (stepSnapshots) {
+        stepSnapshots[step] = {
+          k: step,
+          totalMeas: bList.length,
+          chosenB,
+          acquiredB: bList.slice(),
+          acquiredY: yList.slice(),
+          fit: { ...thetaHat },
+          blockedCount,
+          candidateBars: bars,
+          relErrDs: Math.abs(thetaHat.Ds - trueDs) / Math.max(trueDs, 1e-6),
+          railed: Boolean(thetaHat.railed),
+        };
+      }
+    }
+
+    return {
+      stepSnapshots,
+      budgetFits,
+      sigma,
+      floorThresh,
+      oneMinusF,
+    };
+  }
+
+  function runActiveAcquisitionSimulation(params = {}) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const snr = clamp(Number(params.snr) || 30, 10, 100);
+    const D_e3 = clamp(Number(params.D_e3) || 1.1, 0.4, 2.5);
+    const Ds_e3 = clamp(Number(params.Ds_e3) || 45, 5, 100);
+    const f = clamp(Number(params.f) || 0.20, 0.03, 0.45);
+    const trueD = D_e3 * 1e-3;
+    const trueDs = Ds_e3 * 1e-3;
+    const trueF = f;
+    const estimator = ['nlls', 'segmented', 'map'].includes(params.estimator) ? params.estimator : 'nlls';
+    const reality = ['biexp', 'triexp', 'kurtosis'].includes(params.reality) ? params.reality : 'biexp';
+    const crlbMode = params.crlbMode === 'rician' ? 'rician' : 'gaussian';
+    const nfGuard = params.nfGuard !== false;
+    const seed = ((Number(params.seed) >>> 0) || 20260613) + 409;
+
+    // Part A: Primary interactive single-voxel trajectory (b_0 = 0 -> K = 16 steps)
+    const primary = simulateSequentialVoxelPath(
+      trueD,
+      trueDs,
+      trueF,
+      snr,
+      estimator,
+      reality,
+      crlbMode,
+      nfGuard,
+      seed,
+      true
+    );
+
+    // Part B: 20-realization cohort Pareto curve for k = 4..16 total measurements
+    // comparing Active Sequential vs. Fixed Uniform vs. 10-point OSIPI TF2.4 baseline
+    const nCoh = 20;
+    const activeSqErr = new Float64Array(17);
+    const activeRailCnt = new Int32Array(17);
+    const unifSqErr = new Float64Array(17);
+    const unifRailCnt = new Int32Array(17);
+    let osipiSqErr = 0.0;
+    let osipiRailCnt = 0;
+
+    const unifSchedules = {};
+    for (let kTotal = 4; kTotal <= 16; kTotal++) {
+      unifSchedules[kTotal] = buildUniformBSchedule(kTotal);
+    }
+    const osipiSched = SCHEDULES.osipi_10b;
+    const sigma = 1.0 / snr;
+
+    for (let v = 0; v < nCoh; v++) {
+      const vSeed = seed + 1009 + v * 37;
+      const seq = simulateSequentialVoxelPath(
+        trueD,
+        trueDs,
+        trueF,
+        snr,
+        estimator,
+        reality,
+        crlbMode,
+        nfGuard,
+        vSeed,
+        false
+      );
+
+      for (let kTotal = 4; kTotal <= 16; kTotal++) {
+        // step kTotal - 1 has totalMeas === kTotal (1 anchor b=0 + kTotal-1 added points)
+        const fitA = seq.budgetFits[kTotal - 1];
+        const eA = (fitA.Ds - trueDs) * 1e3;
+        activeSqErr[kTotal] += eA * eA;
+        if (fitA.railed) activeRailCnt[kTotal]++;
+      }
+
+      const randnU = createNormalGenerator(vSeed + 991);
+      for (let kTotal = 4; kTotal <= 16; kTotal++) {
+        const uSched = unifSchedules[kTotal];
+        const yU = addRicianNoise(forwardRealitySignal(uSched, trueD, trueDs, trueF, reality), sigma, randnU);
+        const fitU = fitVoxel(uSched, yU, estimator);
+        const eU = (fitU.Ds - trueDs) * 1e3;
+        unifSqErr[kTotal] += eU * eU;
+        if (fitU.railed) unifRailCnt[kTotal]++;
+      }
+
+      const randnO = createNormalGenerator(vSeed + 1993);
+      const yO = addRicianNoise(forwardRealitySignal(osipiSched, trueD, trueDs, trueF, reality), sigma, randnO);
+      const fitO = fitVoxel(osipiSched, yO, estimator);
+      const eO = (fitO.Ds - trueDs) * 1e3;
+      osipiSqErr += eO * eO;
+      if (fitO.railed) osipiRailCnt++;
+    }
+
+    const osipiBenchmark = {
+      nMeas: osipiSched.b.length,
+      rmseDs_e3: Math.sqrt(osipiSqErr / nCoh),
+      railingPct: (100.0 * osipiRailCnt) / nCoh,
+    };
+
+    const pareto = [];
+    let kMatchOsipi = null;
+    for (let kTotal = 4; kTotal <= 16; kTotal++) {
+      const aRmse = Math.sqrt(activeSqErr[kTotal] / nCoh);
+      const uRmse = Math.sqrt(unifSqErr[kTotal] / nCoh);
+      const aRail = (100.0 * activeRailCnt[kTotal]) / nCoh;
+      const uRail = (100.0 * unifRailCnt[kTotal]) / nCoh;
+      if (kMatchOsipi === null && aRmse <= osipiBenchmark.rmseDs_e3 * 1.02) {
+        kMatchOsipi = kTotal;
+      }
+      pareto.push({
+        kTotal,
+        activeRmseDs_e3: aRmse,
+        activeRailingPct: aRail,
+        uniformRmseDs_e3: uRmse,
+        uniformRailingPct: uRail,
+      });
+    }
+
+    const at10 = pareto.find((p) => p.kTotal === 10) || pareto[pareto.length - 1];
+    let headlineText = '';
+    if (kMatchOsipi !== null && kMatchOsipi < 10) {
+      const pctSaved = Math.round(((10 - kMatchOsipi) / 10) * 100);
+      headlineText = `Matched OSIPI RMSE at k = ${kMatchOsipi} (-${pctSaved}% scan time)`;
+    } else if (kMatchOsipi === 10) {
+      headlineText = `Matched OSIPI RMSE at k = 10 (${at10.activeRailingPct.toFixed(0)}% vs ${osipiBenchmark.railingPct.toFixed(0)}% rail)`;
+    } else {
+      headlineText = `Active vs OSIPI at k = 10: RMSE ${at10.activeRmseDs_e3.toFixed(1)} vs ${osipiBenchmark.rmseDs_e3.toFixed(1)} ×10⁻³`;
+    }
+
+    const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+
+    return {
+      elapsedMs,
+      snr,
+      D_e3,
+      Ds_e3,
+      f,
+      estimator,
+      reality,
+      crlbMode,
+      nfGuard,
+      sigma,
+      floorThresh: primary.floorThresh,
+      candidateB: Array.from(ACTIVE_CANDIDATE_B),
+      steps: primary.stepSnapshots,
+      pareto,
+      osipiBenchmark,
+      kMatchOsipi,
+      headlineText,
     };
   }
 
@@ -2601,9 +3910,9 @@
     const activeParam = ['Ds', 'f', 'D'].includes(params.activeParam) ? params.activeParam : 'Ds';
     const sumA = expA.paramSummaries[activeParam];
     const sumB = expB.paramSummaries[activeParam];
-    const cmode = params.conformalMode === 'adaptive' ? 'adaptive' : 'constant';
-    const confA = cmode === 'adaptive' ? sumA.adaptive : sumA.constant;
-    const confB = cmode === 'adaptive' ? sumB.adaptive : sumB.constant;
+    const cmode = ['adaptive', 'iw'].includes(params.conformalMode) ? params.conformalMode : 'constant';
+    const confA = cmode === 'iw' && sumA.iw ? sumA.iw : cmode === 'adaptive' ? sumA.adaptive : sumA.constant;
+    const confB = cmode === 'iw' && sumB.iw ? sumB.iw : cmode === 'adaptive' ? sumB.adaptive : sumB.constant;
 
     const crlbA = activeParam === 'Ds' ? expA.metrics.crlbDs_e3 : activeParam === 'D' ? expA.metrics.crlbD_e3 : expA.metrics.crlbF;
     const crlbB = activeParam === 'Ds' ? expB.metrics.crlbDs_e3 : activeParam === 'D' ? expB.metrics.crlbD_e3 : expB.metrics.crlbF;
@@ -2920,6 +4229,9 @@
     fitBoundedNLLS,
     fitTwoStepSegmented,
     fitVoxel,
+    ricianFisherEfficiency,
+    computeImportanceWeights,
+    computeCohortBayesianIntervals,
     parseCustomSchedule,
     resolveSchedule,
     runCohortExperiment,
@@ -2930,6 +4242,9 @@
     smoothSlice2DGaussian,
     runPhantomExperiment,
     computeAbstentionMetrics,
+    computeDecisionCurveAnalysis,
+    ACTIVE_CANDIDATE_B,
+    runActiveAcquisitionSimulation,
     auditClinicalSlice,
     runABProtocolComparison,
     optimizeBScheduleDOptimal,

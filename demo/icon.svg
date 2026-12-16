@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="IVIM UQ Explorer icon">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#121b2d" />
+      <stop offset="100%" stop-color="#0b111e" />
+    </linearGradient>
+    <linearGradient id="goldCurve" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#f2d675" />
+      <stop offset="100%" stop-color="#d4af37" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)" />
+  <rect x="24" y="24" width="464" height="464" rx="76" fill="none" stroke="#d4af37" stroke-opacity="0.38" stroke-width="4" />
+  <path d="M96 132 L96 392 L416 392" fill="none" stroke="#8ea1b8" stroke-opacity="0.4" stroke-width="5" stroke-linecap="round" />
+  <path d="M96 144 C144 240, 212 292, 412 342 L412 376 C228 334, 152 294, 96 190 Z" fill="#5eead4" fill-opacity="0.16" />
+  <path d="M96 164 C144 266, 214 316, 412 358" fill="none" stroke="url(#goldCurve)" stroke-width="14" stroke-linecap="round" />
+  <circle cx="144" cy="244" r="10" fill="#5eead4" />
+  <circle cx="216" cy="306" r="10" fill="#f2d675" />
+  <circle cx="318" cy="338" r="10" fill="#5eead4" />
+  <circle cx="404" cy="356" r="10" fill="#f2d675" />
+</svg>

@@ -1,0 +1,18 @@
+{
+  "name": "IVIM UQ Explorer",
+  "short_name": "IVIM UQ",
+  "description": "Interactive quantitative MRI physics, conformal uncertainty, and active acquisition workbench.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#121b2d",
+  "theme_color": "#121b2d",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

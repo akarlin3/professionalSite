@@ -72,9 +72,14 @@
 
     const datatype = dv.getInt16(70, littleEndian);
     const bitpix = dv.getInt16(72, littleEndian);
-    const dx = Math.abs(dv.getFloat32(80, littleEndian)) || 1.0;
-    const dy = Math.abs(dv.getFloat32(84, littleEndian)) || 1.0;
-    const dz = Math.abs(dv.getFloat32(88, littleEndian)) || 1.0;
+    const pixdim = new Float32Array(8);
+    for (let k = 0; k < 8; k++) {
+      pixdim[k] = dv.getFloat32(76 + k * 4, littleEndian);
+    }
+    const dx = Math.abs(pixdim[1]) || 1.0;
+    const dy = Math.abs(pixdim[2]) || 1.0;
+    const dz = Math.abs(pixdim[3]) || 1.0;
+    const xyztUnits = u8[123] || 0;
 
     let voxOffset = Math.round(dv.getFloat32(108, littleEndian));
     if (!Number.isFinite(voxOffset) || voxOffset < 348) voxOffset = 352;
@@ -86,6 +91,22 @@
     const sclInter = useScaling && Number.isFinite(rawInter) ? rawInter : 0.0;
 
     const descrip = readAscii(u8, 148, 80);
+    const qformCode = dv.getInt16(252, littleEndian);
+    const sformCode = dv.getInt16(254, littleEndian);
+    const quaternB = dv.getFloat32(256, littleEndian);
+    const quaternC = dv.getFloat32(260, littleEndian);
+    const quaternD = dv.getFloat32(264, littleEndian);
+    const qoffsetX = dv.getFloat32(268, littleEndian);
+    const qoffsetY = dv.getFloat32(272, littleEndian);
+    const qoffsetZ = dv.getFloat32(276, littleEndian);
+    const srowX = new Float32Array(4);
+    const srowY = new Float32Array(4);
+    const srowZ = new Float32Array(4);
+    for (let k = 0; k < 4; k++) {
+      srowX[k] = dv.getFloat32(280 + k * 4, littleEndian);
+      srowY[k] = dv.getFloat32(296 + k * 4, littleEndian);
+      srowZ[k] = dv.getFloat32(312 + k * 4, littleEndian);
+    }
     const magic = readAscii(u8, 344, 4);
 
     const bytesPerVoxelMap = {
@@ -131,15 +152,28 @@
         ny,
         nz,
         nb,
+        pixdim,
         dx,
         dy,
         dz,
+        xyztUnits,
         datatype,
         bitpix,
         voxOffset,
         sclSlope,
         sclInter,
         descrip,
+        qformCode,
+        sformCode,
+        quaternB,
+        quaternC,
+        quaternD,
+        qoffsetX,
+        qoffsetY,
+        qoffsetZ,
+        srowX,
+        srowY,
+        srowZ,
         magic,
         littleEndian,
       },
@@ -247,15 +281,28 @@
           ny,
           nz: 1,
           nb,
+          pixdim: new Float32Array([1, 1, 1, 1, 1, 0, 0, 0]),
           dx: 1,
           dy: 1,
           dz: 1,
+          xyztUnits: 2,
           datatype: 16,
           bitpix: 32,
           voxOffset: 352,
           sclSlope: 1,
           sclInter: 0,
           descrip: `Batch CSV (${M} voxels)`,
+          qformCode: 1,
+          sformCode: 1,
+          quaternB: 0,
+          quaternC: 0,
+          quaternD: 0,
+          qoffsetX: 0,
+          qoffsetY: 0,
+          qoffsetZ: 0,
+          srowX: new Float32Array([1, 0, 0, 0]),
+          srowY: new Float32Array([0, 1, 0, 0]),
+          srowZ: new Float32Array([0, 0, 1, 0]),
           magic: 'csv',
           littleEndian: true,
         },
@@ -278,7 +325,7 @@
     const dv = new DataView(buf);
     const u8 = new Uint8Array(buf);
 
-    // Write valid 348-byte NIfTI-1 little-endian header
+    // Write valid 348-byte NIfTI-1 little-endian header with RAS affine
     dv.setInt32(0, 348, true);
     dv.setInt16(40, 4, true); // dim[0] = 4D
     dv.setInt16(42, nx, true);
@@ -295,9 +342,24 @@
     dv.setFloat32(108, voxOffset, true);
     dv.setFloat32(112, 1.0, true);
     dv.setFloat32(116, 0.0, true);
+    u8[123] = 2; // xyzt_units = mm
 
-    const desc = 'IVIM UQ v4 Synthetic 4D Abdominal DWI';
+    const desc = 'IVIM UQ v5 Synthetic 4D Abdominal DWI';
     for (let i = 0; i < desc.length && i < 79; i++) u8[148 + i] = desc.charCodeAt(i);
+    dv.setInt16(252, 1, true); // qform_code
+    dv.setInt16(254, 1, true); // sform_code
+    dv.setFloat32(256, 0.0, true);
+    dv.setFloat32(260, 0.0, true);
+    dv.setFloat32(264, 0.0, true);
+    dv.setFloat32(268, -56.4, true); // qoffset_x
+    dv.setFloat32(272, -56.4, true); // qoffset_y
+    dv.setFloat32(276, -5.0, true);  // qoffset_z
+    dv.setFloat32(280, 2.4, true);   // srow_x
+    dv.setFloat32(292, -56.4, true);
+    dv.setFloat32(300, 2.4, true);   // srow_y
+    dv.setFloat32(308, -56.4, true);
+    dv.setFloat32(320, 5.0, true);   // srow_z
+    dv.setFloat32(324, -5.0, true);
     u8[344] = 110; // 'n'
     u8[345] = 43;  // '+'
     u8[346] = 49;  // '1'
@@ -383,11 +445,120 @@
     return { buffer: buf, bValues, nx, ny, nz, nb };
   }
 
+  function encodeNifti1Float32(volume3D, templateHeader = {}, descripOverride = '') {
+    const th = templateHeader && templateHeader.header ? templateHeader.header : (templateHeader || {});
+    const arr = volume3D && volume3D.data ? volume3D.data : volume3D;
+    const nx = Math.max(1, (th && th.nx) | 0 || 1);
+    const ny = Math.max(1, (th && th.ny) | 0 || 1);
+    const singleSlice = Boolean(th && th.exportSingleSlice);
+    const nz = singleSlice ? 1 : Math.max(1, (th && th.nz) | 0 || 1);
+    const nTotal = nx * ny * nz;
+    if (!arr || arr.length < nTotal) {
+      throw new Error(`encodeNifti1Float32: expected at least ${nTotal} voxels, got ${arr ? arr.length : 0}.`);
+    }
+
+    const voxOffset = 352;
+    const buf = new ArrayBuffer(voxOffset + nTotal * 4);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+
+    // 348-byte NIfTI-1 little-endian header preserving input affine
+    dv.setInt32(0, 348, true);
+    dv.setInt16(40, 3, true); // dim[0] = 3D spatial parametric map
+    dv.setInt16(42, nx, true);
+    dv.setInt16(44, ny, true);
+    dv.setInt16(46, nz, true);
+    dv.setInt16(48, 1, true);
+    dv.setInt16(50, 1, true);
+    dv.setInt16(52, 1, true);
+    dv.setInt16(54, 1, true);
+
+    dv.setInt16(70, 16, true); // FLOAT32
+    dv.setInt16(72, 32, true); // bitpix
+
+    const pd = th.pixdim;
+    dv.setFloat32(76, pd && pd.length > 0 ? pd[0] || 1.0 : 1.0, true);
+    dv.setFloat32(80, pd && pd.length > 1 ? pd[1] || 1.0 : th.dx || 1.0, true);
+    dv.setFloat32(84, pd && pd.length > 2 ? pd[2] || 1.0 : th.dy || 1.0, true);
+    dv.setFloat32(88, pd && pd.length > 3 ? pd[3] || 1.0 : th.dz || 1.0, true);
+    dv.setFloat32(92, 0.0, true);
+    dv.setFloat32(96, 0.0, true);
+    dv.setFloat32(100, 0.0, true);
+    dv.setFloat32(104, 0.0, true);
+
+    dv.setFloat32(108, voxOffset, true);
+    dv.setFloat32(112, 1.0, true); // scl_slope
+    dv.setFloat32(116, 0.0, true); // scl_inter
+    u8[123] = th.xyztUnits || 2; // mm
+
+    const desc = String(descripOverride || th.descrip || 'IVIM UQ v5 Parametric Map').slice(0, 79);
+    for (let i = 0; i < desc.length; i++) {
+      u8[148 + i] = desc.charCodeAt(i) & 0x7f;
+    }
+
+    dv.setInt16(252, Number.isFinite(th.qformCode) ? th.qformCode : 1, true);
+    dv.setInt16(254, Number.isFinite(th.sformCode) ? th.sformCode : 1, true);
+    dv.setFloat32(256, Number.isFinite(th.quaternB) ? th.quaternB : 0.0, true);
+    dv.setFloat32(260, Number.isFinite(th.quaternC) ? th.quaternC : 0.0, true);
+    dv.setFloat32(264, Number.isFinite(th.quaternD) ? th.quaternD : 0.0, true);
+    dv.setFloat32(268, Number.isFinite(th.qoffsetX) ? th.qoffsetX : 0.0, true);
+    dv.setFloat32(272, Number.isFinite(th.qoffsetY) ? th.qoffsetY : 0.0, true);
+    dv.setFloat32(276, Number.isFinite(th.qoffsetZ) ? th.qoffsetZ : 0.0, true);
+
+    const sx = th.srowX && th.srowX.length >= 4 ? th.srowX : [th.dx || 1, 0, 0, 0];
+    const sy = th.srowY && th.srowY.length >= 4 ? th.srowY : [0, th.dy || 1, 0, 0];
+    const sz = th.srowZ && th.srowZ.length >= 4 ? th.srowZ : [0, 0, th.dz || 1, 0];
+    for (let k = 0; k < 4; k++) {
+      dv.setFloat32(280 + k * 4, Number(sx[k]) || 0.0, true);
+      dv.setFloat32(296 + k * 4, Number(sy[k]) || 0.0, true);
+      dv.setFloat32(312 + k * 4, Number(sz[k]) || 0.0, true);
+    }
+
+    // NIfTI-1 single-file magic "n+1\0"
+    u8[344] = 110;
+    u8[345] = 43;
+    u8[346] = 49;
+    u8[347] = 0;
+
+    for (let i = 0; i < nTotal; i++) {
+      dv.setFloat32(voxOffset + i * 4, Number(arr[i]) || 0.0, true);
+    }
+    return buf;
+  }
+
+  async function compressGzipIfSupported(arrayBuffer) {
+    if (typeof CompressionStream === 'undefined' || typeof Blob === 'undefined' || typeof Response === 'undefined') {
+      return {
+        buffer: arrayBuffer,
+        compressed: false,
+        ext: '.nii',
+        mime: 'application/octet-stream',
+      };
+    }
+    const cs = new CompressionStream('gzip');
+    const stream = new Blob([arrayBuffer]).stream().pipeThrough(cs);
+    const gzBuffer = await new Response(stream).arrayBuffer();
+    return {
+      buffer: gzBuffer,
+      compressed: true,
+      ext: '.nii.gz',
+      mime: 'application/gzip',
+    };
+  }
+
+  async function encodeNifti1Float32Gzip(volume3D, templateHeader = {}, descripOverride = '') {
+    const rawBuffer = encodeNifti1Float32(volume3D, templateHeader, descripOverride);
+    return await compressGzipIfSupported(rawBuffer);
+  }
+
   return {
     isGzipBuffer,
     decompressIfGzip,
+    compressGzipIfSupported,
     parseNIfTIHeaderAndData,
     parseNIfTIFile,
+    encodeNifti1Float32,
+    encodeNifti1Float32Gzip,
     extractSliceSignals,
     parseBValText,
     parseBatchVoxelCSV,

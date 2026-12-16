@@ -16,6 +16,9 @@ const CANONICAL_FILES = [
   'demo/qr_svg.js',
   'demo/ivim_worker.js',
   'demo/ivim_explorer.js',
+  'demo/icon.svg',
+  'demo/manifest.json',
+  'demo/sw.js',
 ];
 const CHECK = process.argv.includes('--check');
 

@@ -3,15 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>IVIM UQ Explorer v4 — Clinical Remediation, Client-Side NIfTI Auditor, Cramér–Rao &amp; Conformal Workbench</title>
-  <meta name="description" content="Self-contained interactive quantitative MRI v4 workbench demonstrating IVIM boundary-railing, 3-tier clinical remediation, zero-upload NIfTI-1 audit, exact 3x3 Fisher–CRLB walls, adaptive split-conformal coverage, scan-rescan repeatability, and printable QA sheets." />
+  <title>IVIM UQ Explorer v5 — Active Acquisition, Gauge Shift Monitor, Rician CRLB &amp; Clinical NIfTI Workbench</title>
+  <meta name="description" content="Self-contained offline-ready PWA workbench for IVIM boundary-railing, active D-optimal acquisition, two-family batch shift monitoring, exact Rician CRLB, importance-weighted conformal coverage, decision curve analysis, and round-trip NIfTI-1 audit." />
   <meta name="author" content="Avery Karlin" />
   <meta name="theme-color" content="#121b2d" />
   <meta name="color-scheme" content="dark light" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="IVIM UQ Explorer v4 — Quantitative MRI Identifiability, Remediation &amp; Conformal Workbench" />
-  <meta property="og:description" content="Interactive client-side Web Worker simulation and zero-upload NIfTI-1 auditor for IVIM diffusion MRI boundary-railing, 3-tier clinical remediation, abstention gating, and split-conformal UQ." />
-  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <meta property="og:title" content="IVIM UQ Explorer v5 — Quantitative MRI Identifiability, Active Design &amp; Conformal Workbench" />
+  <meta property="og:description" content="Interactive client-side Web Worker simulation, active acquisition engine, and round-trip NIfTI-1 auditor for IVIM diffusion MRI boundary-railing, 3-tier clinical remediation, and conformal UQ." />
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.json" />
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -26,14 +27,15 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-block">
-        <span class="brand-kicker">Quantitative Diffusion MRI · Web Worker Monte Carlo &amp; NIfTI Workbench · v4</span>
+        <span class="brand-kicker">Quantitative Diffusion MRI · Web Worker Monte Carlo, Active Design &amp; Offline PWA · v5</span>
         <h1 class="brand-title">IVIM UQ Explorer</h1>
-        <p class="brand-subtitle">Boundary-Railing, 3-Tier Remediation, Cramér–Rao Identifiability, Conformal Coverage &amp; Client-Side NIfTI Audit</p>
+        <p class="brand-subtitle">Active Acquisition, Boundary-Railing, Exact Rician CRLB, Conformal Coverage, DCA &amp; Round-Trip NIfTI Audit</p>
       </div>
       <nav class="topbar-links" aria-label="Theme, export, and repository actions">
         <button type="button" class="nav-pill" id="btn-theme-toggle" aria-pressed="false">☀ Slide Light</button>
         <button type="button" class="nav-pill" id="btn-copy-link">Copy Scenario Link</button>
         <button type="button" class="nav-pill nav-pill-gold" id="btn-qa-report">Protocol QA Report</button>
+        <button type="button" class="nav-pill" id="btn-methods-text">Methods Text</button>
         <button type="button" class="nav-pill" id="btn-export-csv">Export CSV</button>
         <button type="button" class="nav-pill" id="btn-export-json">Export JSON</button>
         <a class="nav-pill nav-pill-primary" href="../#software">← Portfolio (§ II Software)</a>
@@ -114,6 +116,14 @@
             </div>
 
             <p class="schedule-desc" id="schedule-desc">10 measurements · b = [0, 10, 20, 30, 50, 80, 100, 200, 400, 800] s/mm²</p>
+
+            <div class="t2-mode-group" id="t2-mode-group" hidden>
+              <span class="sub-label">Multi-Echo T₂ Mode (Fisher CRLB)</span>
+              <div class="two-col-row" role="group" aria-label="Multi-echo T2 Fisher mode">
+                <button type="button" class="seg-btn is-active" data-t2mode="fixed3" aria-pressed="true">Fixed T₂ (3-Param)</button>
+                <button type="button" class="seg-btn" data-t2mode="joint5" aria-pressed="false">Joint T₂ (5-Param)</button>
+              </div>
+            </div>
           </section>
 
           <!-- Physics Sliders -->
@@ -164,6 +174,12 @@
               <option value="map">Prior-Regularized (MAP)</option>
             </select>
 
+            <span class="sub-label">CRLB Noise Model (Fisher Bound)</span>
+            <div class="two-col-row" role="group" aria-label="CRLB noise likelihood model">
+              <button type="button" class="seg-btn is-active" data-crlb="gaussian" aria-pressed="true">Gaussian Approx</button>
+              <button type="button" class="seg-btn" data-crlb="rician" aria-pressed="false">Exact Rician</button>
+            </div>
+
             <label class="sub-label" for="ctrl-reality">Forward-Model Reality</label>
             <select class="ctrl-select" id="ctrl-reality">
               <option value="biexp" selected>Matched Bi-Exponential</option>
@@ -178,17 +194,29 @@
               <option value="drop_low_b">Dropped Low-b Points (Omit b = 10, 20)</option>
               <option value="perfusion_drift">Perfusion / T2 Drift (D* +35%, f -25%)</option>
             </select>
+
+            <div class="slider-item ntest-slider-wrap">
+              <div class="slider-label-row">
+                <label for="ctrl-ntest-idx">Deployment Batch Size <span class="slider-unit">(N<sub>test</sub>)</span></label>
+                <output class="mono-readout" id="val-ntest" for="ctrl-ntest-idx">120</output>
+              </div>
+              <input type="range" id="ctrl-ntest-idx" min="0" max="3" step="1" value="1" />
+              <div class="slider-tick-row" aria-hidden="true">
+                <span>50</span><span>120</span><span>500</span><span>2000</span>
+              </div>
+            </div>
           </section>
 
           <!-- Conformal Calibration Mode & Alpha -->
           <section class="ctrl-group" aria-labelledby="heading-coverage">
             <div class="heading-with-info">
               <h2 class="ctrl-heading" id="heading-coverage">Conformal Calibration (1 − α)</h2>
-              <button type="button" class="info-badge" data-formula="conformal_mode" aria-label="Explain Constant vs Adaptive Conformal calibration">?</button>
+              <button type="button" class="info-badge" data-formula="conformal_mode" aria-label="Explain Constant, Adaptive, and Importance-Weighted Conformal calibration">?</button>
             </div>
-            <div class="two-col-row" role="group" aria-label="Conformal calibration mode">
+            <div class="three-col-row" role="group" aria-label="Conformal calibration mode">
               <button type="button" class="seg-btn is-active" data-cmode="constant" aria-pressed="true">Constant Split</button>
               <button type="button" class="seg-btn" data-cmode="adaptive" aria-pressed="false">Adaptive (CRLB)</button>
+              <button type="button" class="seg-btn" data-cmode="iw" aria-pressed="false">IW (Shift)</button>
             </div>
             <p class="efficiency-pill" id="cmode-efficiency-badge">Adaptive vs Constant width: —</p>
             <div class="coverage-row" role="group" aria-label="Target nominal coverage">
@@ -243,7 +271,7 @@
 
     <!-- Right Workbench -->
     <section class="dashboard" aria-label="Interactive IVIM UQ Workbench">
-      <!-- Workbench Top Switcher Row: 3 Main Tabs + Parameter Switcher -->
+      <!-- Workbench Top Switcher Row: 5 Main Tabs + Parameter Switcher -->
       <div class="workbench-bar">
         <div class="workbench-tabs" role="tablist" aria-label="Workbench Views">
           <button type="button" role="tab" class="wb-tab" id="tab-cohort" data-tab="cohort" aria-selected="true">
@@ -257,6 +285,9 @@
           </button>
           <button type="button" role="tab" class="wb-tab" id="tab-auditor" data-tab="auditor" aria-selected="false">
             4 · Clinical Data Auditor
+          </button>
+          <button type="button" role="tab" class="wb-tab" id="tab-active" data-tab="active" aria-controls="tabpanel-active" aria-selected="false">
+            5 · Active Acquisition
           </button>
         </div>
 
@@ -412,6 +443,7 @@
                 <h2 class="panel-title" id="p3-title">Held-Out Test Intervals: Naive Local-Linear vs. Split-Conformal</h2>
               </div>
               <div class="panel-toolbar">
+                <button type="button" class="mini-btn" id="btn-toggle-bayes" aria-pressed="false">Bayesian CI: OFF</button>
                 <button type="button" class="mini-btn" data-export-png="caterpillar">PNG</button>
               </div>
             </div>
@@ -420,6 +452,7 @@
               <span class="legend-inline">
                 <span><i class="swatch swatch-gold"></i>Naive Hit</span>
                 <span><i class="swatch swatch-teal"></i>Conformal Hit</span>
+                <span id="legend-bayes" hidden><i class="swatch swatch-violet"></i>Bayesian Hit</span>
                 <span><i class="swatch swatch-coral"></i>Miss</span>
               </span>
             </div>
@@ -452,6 +485,24 @@
             </div>
           </article>
         </div>
+
+        <!-- Two-Family Batch Shift & Detection Power Strip -->
+        <article class="panel-card shift-power-bar" id="shift-power-bar" aria-labelledby="shift-pow-title">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-num">Gauge Two-Family Label-Free Deployment Shift Monitor</span>
+              <h2 class="panel-title" id="shift-pow-title">Feature Hotelling T² + Residual KS &amp; Batch Detection Power (N<sub>test</sub> = <span id="shift-pow-n-hdr">120</span>)</h2>
+            </div>
+            <div class="shift-family-pills">
+              <span class="mono-readout shift-fam-pill" id="shift-fam1-readout">Fam 1 Feature T²: —</span>
+              <span class="mono-readout shift-fam-pill" id="shift-fam2-readout">Fam 2 Residual KS: —</span>
+              <span class="mono-readout shift-fam-pill shift-fam-pill-gold" id="shift-power-readout">Power @ N=120: —</span>
+            </div>
+          </div>
+          <div class="canvas-wrap canvas-wrap-power">
+            <canvas id="canvas-shift-power" role="img" aria-label="Two-family shift detection power curve across deployment batch sizes N_test from 50 to 2000"></canvas>
+          </div>
+        </article>
 
         <div class="rescan-bar">
           <button type="button" class="mini-btn" id="btn-toggle-rescan" aria-expanded="false">
@@ -637,6 +688,31 @@
             </div>
           </article>
         </div>
+
+        <!-- Clinical Decision Curve Analysis (DCA) when Abstention Gate is ON -->
+        <article class="panel-card dca-panel" id="dca-panel" aria-labelledby="dca-title" hidden>
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-num">Clinical Decision Curve Analysis · Vickers Net Benefit</span>
+              <h2 class="panel-title" id="dca-title">Net Benefit Across Risk Thresholds p<sub>t</sub> &isin; [0.05, 0.80]</h2>
+            </div>
+            <div class="panel-toolbar">
+              <span class="mono-readout" id="dca-summary-pill">Peak &Delta;NB: —</span>
+              <button type="button" class="mini-btn" data-export-png="dca">PNG</button>
+            </div>
+          </div>
+          <div class="panel-meta-line">
+            <span>Treating confident conformal calls (L &gt; cutoff) avoids noisy false-positive overtreatment on bound-railed voxels</span>
+            <span class="legend-inline">
+              <span><i class="swatch swatch-gold"></i>Conformal Abstention</span>
+              <span><i class="swatch swatch-coral"></i>Naive Point Rule</span>
+              <span><i class="swatch swatch-teal"></i>Treat All</span>
+            </span>
+          </div>
+          <div class="canvas-wrap canvas-wrap-dca">
+            <canvas id="canvas-dca" role="img" aria-label="Clinical Decision Curve Analysis plotting net benefit across risk thresholds p_t"></canvas>
+          </div>
+        </article>
 
         <!-- Synchronized Voxel Inspector -->
         <article class="panel-card phantom-inspector" id="phantom-inspector" aria-labelledby="pi-title">
@@ -868,6 +944,14 @@
               <span class="mono-readout auditor-roi-readout" id="auditor-roi-readout">ROI: Full slice foreground</span>
             </div>
 
+            <div class="auditor-nifti-exports" id="auditor-nifti-exports" hidden>
+              <span class="auditor-export-label">Round-Trip NIfTI-1 (Affine Preserved):</span>
+              <button type="button" class="mini-btn" id="btn-export-nii-d">Export D_map.nii.gz</button>
+              <button type="button" class="mini-btn" id="btn-export-nii-dstar">Export Dstar_map.nii.gz</button>
+              <button type="button" class="mini-btn" id="btn-export-nii-f">Export f_map.nii.gz</button>
+              <button type="button" class="mini-btn" id="btn-export-nii-rail">Export railing_mask.nii.gz</button>
+            </div>
+
             <div class="phantom-progress-wrap" id="auditor-progress-wrap" hidden>
               <span class="mono-readout" id="auditor-progress-label">Auditing slice ROI…</span>
               <progress id="auditor-progress" value="0" max="100"></progress>
@@ -971,6 +1055,75 @@
         </article>
       </div>
 
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <!-- TAB 5: LIVE STEP-BY-STEP ACTIVE ACQUISITION SIMULATOR              -->
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <div class="wb-tabpanel" id="tabpanel-active" role="tabpanel" aria-labelledby="tab-active" hidden>
+        <div class="phantom-toolbar active-sim-toolbar">
+          <div class="active-sim-controls">
+            <button type="button" class="mini-btn mini-btn-primary" id="btn-active-step">Step Next b-Value (+1)</button>
+            <button type="button" class="mini-btn" id="btn-active-play" aria-pressed="false">Auto-Play</button>
+            <button type="button" class="mini-btn" id="btn-active-reset">Reset (b₀ = 0)</button>
+            <label class="inline-ctrl active-guard-toggle" for="ctrl-nf-guard">
+              <input type="checkbox" id="ctrl-nf-guard" checked />
+              <span>Enforce Rician Noise-Floor Guard (S &ge; 2&sigma;)</span>
+            </label>
+          </div>
+          <div class="active-sim-readouts">
+            <span class="mono-readout active-step-pill" id="active-step-readout">Step k = 6 / 16 · Next b = —</span>
+            <span class="active-headline-pill" id="active-headline-pill">Computing D-optimal active acquisition…</span>
+          </div>
+        </div>
+
+        <div class="panels-top-row">
+          <article class="panel-card" aria-labelledby="act-a-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Panel A · Sequential Fisher Information Design</span>
+                <h2 class="panel-title" id="act-a-title">Live Acquisition Curve &amp; Candidate Gain (&Delta; log det I)</h2>
+              </div>
+              <div class="panel-toolbar">
+                <button type="button" class="mini-btn" data-export-png="active_curve">PNG</button>
+              </div>
+            </div>
+            <div class="panel-meta-line">
+              <span id="active-curve-caption">Gold bar: selected next b-value · Coral bar: blocked below Rician noise floor (2&sigma;)</span>
+              <span class="legend-inline">
+                <span><i class="swatch swatch-gold"></i>Selected Next b</span>
+                <span><i class="swatch swatch-teal"></i>Safe Candidate</span>
+                <span><i class="swatch swatch-coral"></i>Blocked (&lt; 2&sigma;)</span>
+              </span>
+            </div>
+            <div class="canvas-wrap canvas-wrap-tall">
+              <canvas id="canvas-active-curve" role="img" aria-label="Sequential active IVIM acquisition curve above 2-sigma Rician noise floor with per-candidate Fisher gain bar chart"></canvas>
+            </div>
+          </article>
+
+          <article class="panel-card" aria-labelledby="act-b-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Panel B · Scan-Time Efficiency Trajectory</span>
+                <h2 class="panel-title" id="act-b-title">Budget Pareto (k = 4 .. 16: Active vs. Uniform vs. OSIPI)</h2>
+              </div>
+              <div class="panel-toolbar">
+                <button type="button" class="mini-btn" data-export-png="active_pareto">PNG</button>
+              </div>
+            </div>
+            <div class="panel-meta-line">
+              <span id="active-pareto-caption">Cohort D* RMSE &amp; Boundary-Railing % (20 Rician realizations at active tissue regime)</span>
+              <span class="legend-inline">
+                <span><i class="swatch swatch-gold"></i>Active Seq.</span>
+                <span><i class="swatch swatch-coral"></i>Fixed Uniform</span>
+                <span><i class="swatch swatch-teal"></i>OSIPI 10-b</span>
+              </span>
+            </div>
+            <div class="canvas-wrap canvas-wrap-tall">
+              <canvas id="canvas-active-pareto" role="img" aria-label="Budget Pareto trajectory comparing Active Sequential D-optimal sampling against Fixed Uniform and OSIPI 10-b"></canvas>
+            </div>
+          </article>
+        </div>
+      </div>
+
       <!-- Live "Reproduce in Python" Collapsible Drawer -->
       <details class="python-drawer" id="python-drawer">
         <summary>
@@ -991,16 +1144,22 @@
   <!-- Methodological Summary Footer -->
   <footer class="method-footer">
     <div class="method-card">
-      <h2 class="method-heading">Methodological Summary &amp; Primary Citations</h2>
+      <div class="method-header-row">
+        <h2 class="method-heading">Methodological Summary &amp; Primary Citations</h2>
+        <div class="method-footer-actions">
+          <button type="button" class="footer-link-btn" id="btn-footer-methods">OSIPI Methods Text</button>
+          <span class="offline-ready-pill" id="pwa-offline-badge" hidden>Offline Ready</span>
+        </div>
+      </div>
       <ol class="method-lines">
         <li>
           <strong>Boundary-Railing Diagnostic (<em>Sextant</em>):</strong> When microvascular decay <code>exp(−b·D*)</code> vanishes before the first non-zero <code>b</code>-value, bounded NLLS pins <code>D̂*</code> onto solver walls (<code>≤ 3.05</code> or <code>≥ 149.5 × 10⁻³ mm²/s</code>), providing an assumption-free empirical flag of Fisher–CRLB non-identifiability (<a href="https://doi.org/10.1002/nbm.70467" target="_blank" rel="noopener"><em>NMR in Biomedicine</em>, doi:10.1002/nbm.70467</a>).
         </li>
         <li>
-          <strong>Finite-Sample &amp; Adaptive Conformal Validity (<em>Gauge</em>):</strong> Plug-in asymptotic intervals <code>θ̂ ± z<sub>1−α/2</sub>√CRLB(θ̂)</code> systematically under-cover under Rician noise floors, bound-pinning, and structural misspecification, whereas split-conformal and CRLB-weighted conformal calibration restore finite-sample <code>(1 − α)</code> validity (<a href="https://doi.org/10.5281/zenodo.20694662" target="_blank" rel="noopener"><em>Magnetic Resonance in Medicine</em> #MRM-26-27626 · Zenodo 10.5281/zenodo.20694662</a>).
+          <strong>Finite-Sample &amp; Adaptive Conformal Validity (<em>Gauge</em>):</strong> Plug-in asymptotic intervals <code>θ̂ ± z<sub>1−α/2</sub>√CRLB(θ̂)</code> systematically under-cover under Rician noise floors, bound-pinning, and structural misspecification, whereas split-conformal, CRLB-weighted conformal, and importance-weighted calibration restore finite-sample <code>(1 − α)</code> validity (<a href="https://doi.org/10.5281/zenodo.20694662" target="_blank" rel="noopener"><em>Magnetic Resonance in Medicine</em> #MRM-26-27626 · Zenodo 10.5281/zenodo.20694662</a>).
         </li>
         <li>
-          <strong>2D Multi-Echo <code>(b, TE)</code> &amp; Label-Free Shift Monitoring:</strong> Acquiring <code>b</code>-values across multiple echo times separates longer-<code>T<sub>2</sub></code> microvascular blood from shorter-<code>T<sub>2</sub></code> parenchyma to break degeneracy, while label-free two-sample KS and lack-of-fit residual diagnostics flag out-of-distribution test shifts before coverage collapses.
+          <strong>2D Multi-Echo <code>(b, TE)</code> &amp; Two-Family Shift Monitoring:</strong> Acquiring <code>b</code>-values across multiple echo times separates longer-<code>T<sub>2</sub></code> microvascular blood from shorter-<code>T<sub>2</sub></code> parenchyma to break degeneracy, while label-free Feature Hotelling <code>T²</code> and Residual KS diagnostics flag out-of-distribution test shifts before coverage collapses.
         </li>
       </ol>
     </div>
@@ -1029,6 +1188,22 @@
       </div>
     </div>
     <div id="qa-dialog-preview" class="qa-dialog-preview"></div>
+  </dialog>
+
+  <!-- OSIPI-Aligned Methods Paragraph Modal -->
+  <dialog id="methods-dialog" class="qa-dialog methods-dialog" aria-labelledby="methods-dialog-title" closedby="any">
+    <div class="qa-dialog-header">
+      <div>
+        <span class="panel-num">OSIPI TF4.5 / TF4.6 Aligned Acquisition &amp; UQ Boilerplate</span>
+        <h2 class="qa-dialog-title" id="methods-dialog-title">Manuscript-Ready Methods Paragraph</h2>
+      </div>
+      <div class="qa-dialog-actions">
+        <button type="button" class="mini-btn mini-btn-primary" id="btn-copy-methods" autofocus>Copy Paragraph</button>
+        <span class="copy-live-tip" id="methods-copy-tip" role="status" aria-live="polite"></span>
+        <button type="button" class="mini-btn" id="btn-close-methods">Close</button>
+      </div>
+    </div>
+    <pre class="methods-text-box" id="methods-paragraph-text" tabindex="0"></pre>
   </dialog>
 
   <!-- Dedicated 1-Page Print Target (@media print hides all siblings and prints this sheet) -->
