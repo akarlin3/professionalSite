@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>qMRI UQ Explorer — Quantitative MRI Identifiability, Active Design &amp; Conformal Workbench</title>
-  <meta name="description" content="Self-contained offline-ready PWA workbench for Quantitative MRI (IVIM Diffusion, DCE-MRI Perfusion, Anomalous dMRI, CPMG T2 Relaxometry) identifiability, boundary-railing, exact CRLB, conformal coverage, and clinical NIfTI-1 auditing." />
+  <title>Medical Physics UQ Explorer — Multi-Modality Identifiability, WebGPU &amp; Conformal Workbench</title>
+  <meta name="description" content="Self-contained offline-ready PWA workbench across 6 medical physics modalities (IVIM Diffusion, DCE-MRI Perfusion, Anomalous Diffusion, CPMG T2 / EPG, Spectral CT, RT Motion) with WebGPU fitting, DICOM Part 10 &amp; NIfTI-1 auditing, and client-side Python." />
   <meta name="author" content="Avery Karlin" />
   <meta name="theme-color" content="#121b2d" />
   <meta name="color-scheme" content="dark light" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="qMRI UQ Explorer — Multi-Modality Quantitative MRI Identifiability &amp; Conformal Workbench" />
-  <meta property="og:description" content="Interactive client-side Web Worker simulations and conformal UQ across IVIM Diffusion, DCE-MRI Perfusion, Anomalous dMRI, and Multi-Echo CPMG T2 Relaxometry." />
+  <meta property="og:title" content="Medical Physics UQ Explorer — 6-Modality Identifiability &amp; Conformal Workbench" />
+  <meta property="og:description" content="Client-side Web Worker + WebGPU simulations, DICOM/NIfTI-1 local auditing, observable-signal routing, and interactive Python across IVIM, DCE-MRI, Anomalous dMRI, CPMG T2, Spectral CT, and RT Motion." />
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="manifest" href="./manifest.json" />
 
@@ -27,11 +27,12 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-block">
-        <span class="brand-kicker" id="brand-kicker">Quantitative MRI Identifiability &amp; Conformal UQ · Web Worker Suite · v6</span>
-        <h1 class="brand-title">qMRI UQ Explorer</h1>
-        <p class="brand-subtitle" id="brand-subtitle">Active Acquisition, Boundary-Railing, Exact Rician CRLB, Conformal Coverage, DCA &amp; Round-Trip NIfTI Audit</p>
+        <span class="brand-kicker" id="brand-kicker">6-Modality Medical Physics Identifiability &amp; Conformal UQ · WebGPU &amp; Worker Suite · v8</span>
+        <h1 class="brand-title">Medical Physics UQ Explorer</h1>
+        <p class="brand-subtitle" id="brand-subtitle">Active Acquisition, Boundary-Railing, Exact Rician CRLB, Conformal Coverage, DCA &amp; Local DICOM/NIfTI Audit</p>
       </div>
-      <nav class="topbar-links" aria-label="Theme, export, and repository actions">
+      <nav class="topbar-links" aria-label="Tour, theme, export, and repository actions">
+        <button type="button" class="nav-pill nav-pill-tour" id="btn-story-tour">▶ 60s Guided Tour</button>
         <button type="button" class="nav-pill" id="btn-theme-toggle" aria-pressed="false">☀ Slide Light</button>
         <button type="button" class="nav-pill" id="btn-copy-link">Copy Scenario Link</button>
         <button type="button" class="nav-pill nav-pill-gold" id="btn-qa-report">Protocol QA Report</button>
@@ -41,17 +42,26 @@
         <a class="nav-pill nav-pill-primary" href="../#software">← Portfolio (§ II Software)</a>
         <a class="nav-pill" href="https://github.com/akarlin3/conformalIVIM" target="_blank" rel="noopener">conformalIVIM ↗</a>
         <a class="nav-pill" href="https://github.com/akarlin3/IVIMBench" target="_blank" rel="noopener">IVIMBench ↗</a>
-        <a class="nav-pill" href="https://github.com/akarlin3/sextantIVIM" target="_blank" rel="noopener">sextantIVIM ↗</a>
+        <a class="nav-pill" href="https://doi.org/10.1002/nbm.70467" target="_blank" rel="noopener">NMR Biomed 2026 ↗</a>
       </nav>
+    </div>
+    <div class="first-visit-pill" id="story-first-visit-pill" role="region" aria-label="First-visit guided walkthrough prompt" hidden>
+      <span>New here? Take a 60-second interactive tour through railing walls, WebGPU auditing &amp; 6 modalities.</span>
+      <div class="first-visit-actions">
+        <button type="button" class="mini-btn mini-btn-primary" id="btn-first-visit-start">Start 60s Tour</button>
+        <button type="button" class="mini-btn" id="btn-first-visit-dismiss" aria-label="Dismiss tour prompt">Dismiss</button>
+      </div>
     </div>
     <div class="modality-bar">
       <div class="modality-bar-inner">
         <span class="modality-bar-label">Modality:</span>
-        <nav class="modality-switcher" role="group" aria-label="Quantitative MRI Modality Switcher">
+        <nav class="modality-switcher" role="group" aria-label="Medical Physics Modality Switcher">
           <button type="button" class="mod-pill is-active" id="mod-pill-ivim" data-mod="ivim" aria-pressed="true">IVIM Diffusion</button>
           <button type="button" class="mod-pill" id="mod-pill-dce" data-mod="dce" aria-pressed="false">DCE-MRI Perfusion</button>
-          <button type="button" class="mod-pill" id="mod-pill-anomalous" data-mod="anomalous" aria-pressed="false">Anomalous dMRI</button>
-          <button type="button" class="mod-pill" id="mod-pill-cpmg" data-mod="cpmg" aria-pressed="false">CPMG T2 Relaxometry</button>
+          <button type="button" class="mod-pill" id="mod-pill-anomalous" data-mod="anomalous" aria-pressed="false">Anomalous Diffusion</button>
+          <button type="button" class="mod-pill" id="mod-pill-cpmg" data-mod="cpmg" aria-pressed="false">CPMG T2 / EPG</button>
+          <button type="button" class="mod-pill" id="mod-pill-spectral" data-mod="spectral_ct" aria-pressed="false">Spectral CT</button>
+          <button type="button" class="mod-pill" id="mod-pill-rt" data-mod="rt_motion" aria-pressed="false">RT Motion</button>
         </nav>
       </div>
     </div>
@@ -300,6 +310,9 @@
           <button type="button" role="tab" class="wb-tab" id="tab-active" data-tab="active" aria-controls="tabpanel-active" aria-selected="false">
             5 · Active Acquisition
           </button>
+          <button type="button" role="tab" class="wb-tab" id="tab-python" data-tab="python" aria-controls="tabpanel-python" aria-selected="false">
+            6 · Python Sandbox
+          </button>
         </div>
 
         <div class="param-switcher" role="group" aria-label="Inspect parameter">
@@ -515,6 +528,97 @@
           </div>
         </article>
 
+        <div class="rev-diag-bar" id="rev-diag-bar">
+          <button type="button" class="mini-btn" id="btn-toggle-rev-diag" aria-expanded="false">
+            Continuous Coverage/Bias vs. True D* &amp; Observable Routing: OFF
+          </button>
+          <div class="route-mode-group" role="group" aria-label="Regime routing mode selector">
+            <span class="route-mode-label">Regime Routing Mode:</span>
+            <button type="button" class="mini-btn is-active" data-route-mode="plugin" aria-pressed="true">Plug-in D̂*</button>
+            <button type="button" class="mini-btn" data-route-mode="observable" aria-pressed="false">Observable-Signal Classifier</button>
+          </div>
+        </div>
+
+        <section class="panel-card rev-diag-panel" id="rev-diag-panel" aria-labelledby="rev-diag-title" hidden>
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="panel-num">Conditional Validity Diagnostics · Stratified D* Sweep &amp; Label-Free Regime Routing</span>
+              <h2 class="panel-title" id="rev-diag-title">Coverage &amp; Bias Across the D* Continuum (<span class="mono-readout" id="rev-diag-meta">10–100 &times; 10⁻³ mm²/s</span>)</h2>
+            </div>
+            <div class="panel-toolbar">
+              <span class="panel-note" id="rev-diag-status">Sweep ready</span>
+            </div>
+          </div>
+
+          <div class="route-kpi-row" id="route-kpi-row">
+            <div class="rescan-stat">
+              <span class="rescan-stat-k">Regime Routing Accuracy (Low/Mod vs. High D*)</span>
+              <span class="rescan-stat-v" id="route-stat-acc">—</span>
+            </div>
+            <div class="rescan-stat">
+              <span class="rescan-stat-k">High-D* (&ge; 50) Conditional Coverage (Plug-in vs. Observable)</span>
+              <span class="rescan-stat-v" id="route-stat-cov">—</span>
+            </div>
+            <div class="rescan-stat">
+              <span class="rescan-stat-k">Railing-Induced Misrouting %</span>
+              <span class="rescan-stat-v" id="route-stat-misroute">—</span>
+            </div>
+          </div>
+
+          <p class="rescan-callout" id="rev-diag-callout">
+            Plug-in routing splits intervals using noisy/railed <strong>D̂*</strong>, sending bound-pinned high-D* voxels into narrow low-D* intervals. The <strong>Observable-Signal Classifier</strong> uses label-free low-b early attenuation R<sub>early</sub>, log-slope curvature (b &le; 100 s/mm²), and empirical SNR directly.
+          </p>
+
+          <div class="panels-top-row">
+            <article class="panel-card rev-subcard" aria-labelledby="cond-cov-title">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <span class="panel-num">Conditional Calibration · Nominal Target (1 &minus; &alpha;)</span>
+                  <h3 class="panel-title" id="cond-cov-title">Conditional Coverage Curve vs. True D*</h3>
+                </div>
+                <div class="panel-toolbar">
+                  <button type="button" class="mini-btn" data-export-png="condCov">PNG</button>
+                </div>
+              </div>
+              <div class="panel-meta-line">
+                <span id="cond-cov-meta">Active routing: Plug-in D̂*</span>
+                <span class="legend-inline">
+                  <span><i class="swatch swatch-coral"></i>Naive CRLB</span>
+                  <span><i class="swatch swatch-gold"></i>Split</span>
+                  <span><i class="swatch swatch-violet"></i>Adaptive</span>
+                  <span><i class="swatch swatch-teal"></i>Routed</span>
+                </span>
+              </div>
+              <div class="canvas-wrap canvas-wrap-rev">
+                <canvas id="canvas-cond-cov" role="img" aria-label="Conditional empirical coverage curves versus true D-star showing Naive CRLB, Split-Conformal, Adaptive, and Regime-Routed coverage"></canvas>
+              </div>
+            </article>
+
+            <article class="panel-card rev-subcard" aria-labelledby="cond-bias-title">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <span class="panel-num">Directional Failure &amp; Regression-to-the-Mean</span>
+                  <h3 class="panel-title" id="cond-bias-title">Signed Bias E[D̂* &minus; D*<sub>true</sub>] &amp; Miss Split</h3>
+                </div>
+                <div class="panel-toolbar">
+                  <button type="button" class="mini-btn" data-export-png="condBias">PNG</button>
+                </div>
+              </div>
+              <div class="panel-meta-line">
+                <span id="cond-bias-meta">Mean bias + IQR ribbon &middot; Below vs. Above Bound Miss %</span>
+                <span class="legend-inline">
+                  <span><i class="swatch swatch-gold"></i>Mean Bias</span>
+                  <span><i class="swatch swatch-coral"></i>Miss Below</span>
+                  <span><i class="swatch swatch-teal"></i>Miss Above</span>
+                </span>
+              </div>
+              <div class="canvas-wrap canvas-wrap-rev">
+                <canvas id="canvas-cond-bias" role="img" aria-label="Signed estimation bias with interquartile ribbon and directional lower versus upper interval miss rates across true D-star"></canvas>
+              </div>
+            </article>
+          </div>
+        </section>
+
         <div class="rescan-bar">
           <button type="button" class="mini-btn" id="btn-toggle-rescan" aria-expanded="false">
             Scan–Rescan Repeatability (Test–Retest): OFF
@@ -573,6 +677,12 @@
             </button>
             <button type="button" class="mini-btn" id="btn-recompute-phantom">↻ Re-Run 40×40 Slice</button>
             <button type="button" class="mini-btn" id="btn-export-phantom-grid">Export 2×2 PNG</button>
+            <span class="compute-badge is-cpu" id="phantom-compute-badge">Compute: CPU Web Worker</span>
+            <label class="inline-ctrl force-cpu-label" for="ctrl-force-cpu-phantom">
+              <input type="checkbox" id="ctrl-force-cpu-phantom" />
+              <span>Force CPU Fallback</span>
+            </label>
+            <span class="mono-readout" id="phantom-compute-telemetry"></span>
           </div>
           <div class="phantom-progress-wrap" id="phantom-progress-wrap" hidden>
             <span class="mono-readout" id="phantom-progress-label">Solving 40×40 slice…</span>
@@ -865,7 +975,7 @@
       </div>
 
       <!-- ══════════════════════════════════════════════════════════════════ -->
-      <!-- TAB 4: ZERO-UPLOAD CLIENT-SIDE NIFTI (.nii / .nii.gz) & CSV AUDITOR -->
+      <!-- TAB 4: ZERO-UPLOAD CLIENT-SIDE NIFTI / DICOM & CSV AUDITOR         -->
       <!-- ══════════════════════════════════════════════════════════════════ -->
       <div class="wb-tabpanel" id="tabpanel-auditor" role="tabpanel" aria-labelledby="tab-auditor" hidden>
         <div class="auditor-trust-banner">
@@ -873,12 +983,17 @@
             <span class="trust-dot" aria-hidden="true"></span>
             <div>
               <strong>100% Client-Side — Zero Network Upload (GDPR / HIPAA Safe Local Processing)</strong>
-              <span class="auditor-trust-sub">All NIfTI-1 binary header decoding, native gzip decompression, ROI masking, and IVIM NLLS fitting run strictly in browser memory.</span>
+              <span class="auditor-trust-sub">All NIfTI-1 &amp; DICOM Part 10 binary decoding, native gzip decompression, ROI masking, and IVIM NLLS fitting run strictly in browser memory.</span>
             </div>
           </div>
-          <button type="button" class="mini-btn mini-btn-primary" id="btn-load-sample-nifti">
-            Load Sample 4D Slice (48&times;48&times;3&times;10 .nii)
-          </button>
+          <div class="auditor-sample-actions">
+            <button type="button" class="mini-btn mini-btn-primary" id="btn-load-sample-nifti">
+              Load Sample 4D Slice (48&times;48&times;3&times;10 .nii)
+            </button>
+            <button type="button" class="mini-btn" id="btn-load-sample-dicom">
+              Load Sample 3D DICOM Series (32&times;32&times;3&times;10 .dcm)
+            </button>
+          </div>
         </div>
 
         <div class="auditor-setup-grid">
@@ -886,17 +1001,17 @@
             <div class="panel-header">
               <div class="panel-title-group">
                 <span class="panel-num">Input 01 · Local Volume &amp; Diffusion Gradients</span>
-                <h2 class="panel-title" id="aud-upload-title">Upload 4D NIfTI (.nii / .nii.gz) or Batch Voxel CSV</h2>
+                <h2 class="panel-title" id="aud-upload-title">Upload 4D NIfTI (.nii / .nii.gz), DICOM Series (.dcm), or Batch CSV</h2>
               </div>
             </div>
 
-            <div class="nifti-dropzone" id="nifti-dropzone" tabindex="0" role="region" aria-label="Drop 4D NIfTI volume, .bval file, or batch voxel CSV">
-              <p class="dropzone-title">Drop <code>.nii</code> / <code>.nii.gz</code> (+ optional <code>.bval</code>) or batch <code>.csv</code> here</p>
-              <p class="dropzone-sub">Or select local files — multi-file selection of scan + companion <code>.bval</code> supported.</p>
+            <div class="nifti-dropzone" id="nifti-dropzone" tabindex="0" role="region" aria-label="Drop 4D NIfTI volume, multi-slice DICOM .dcm series, .bval file, or batch voxel CSV">
+              <p class="dropzone-title">Drop <code>.nii</code> / <code>.nii.gz</code>, multi-file <code>.dcm</code> series (+ optional <code>.bval</code>), or batch <code>.csv</code></p>
+              <p class="dropzone-sub">Or select local files — multi-file selection of DICOM series or scan + companion <code>.bval</code> supported.</p>
               <div class="dropzone-actions">
                 <label class="mini-btn mini-btn-primary file-label">
-                  Choose .nii / .nii.gz / .csv
-                  <input type="file" id="nifti-file-input" accept=".nii,.gz,.nii.gz,.bval,.csv,.txt,text/csv,application/gzip" multiple hidden />
+                  Choose .nii / .nii.gz / .dcm / .csv
+                  <input type="file" id="nifti-file-input" accept=".nii,.gz,.nii.gz,.dcm,.dicom,.bval,.csv,.txt,text/csv,application/gzip,application/dicom" multiple hidden />
                 </label>
                 <label class="mini-btn file-label">
                   Load .bval File
@@ -915,7 +1030,7 @@
             </div>
 
             <div class="mono-readout auditor-meta-status" id="auditor-meta-status">
-              No local volume loaded yet. Click "Load Sample 4D Slice" above or drop a .nii / .nii.gz / .csv file.
+              No local volume loaded yet. Click "Load Sample 4D Slice" / "Load Sample 3D DICOM Series" above or drop local files.
             </div>
           </article>
 
@@ -926,6 +1041,7 @@
                 <h2 class="panel-title" id="aud-preview-title">Axial Slice Preview &amp; Rectangular ROI Selector</h2>
               </div>
               <div class="panel-toolbar">
+                <span class="compute-badge is-cpu" id="auditor-compute-badge">Compute: CPU Web Worker</span>
                 <button type="button" class="mini-btn is-active" id="btn-auditor-automask" aria-pressed="true">Auto-Mask Foreground: ON</button>
                 <button type="button" class="mini-btn" id="btn-auditor-reset-roi">Full Slice ROI</button>
               </div>
@@ -951,9 +1067,16 @@
 
             <div class="auditor-actions-bar">
               <button type="button" class="mini-btn mini-btn-primary" id="btn-run-slice-audit">Run Local IVIM + Railing Audit</button>
+              <button type="button" class="mini-btn" id="btn-run-volume-audit" disabled>Fit Full 3D Volume</button>
               <button type="button" class="mini-btn" id="btn-export-audit-csv" disabled>Export Audited Voxels CSV</button>
+              <label class="inline-ctrl force-cpu-label" for="ctrl-force-cpu-auditor">
+                <input type="checkbox" id="ctrl-force-cpu-auditor" />
+                <span>Force CPU Fallback</span>
+              </label>
               <span class="mono-readout auditor-roi-readout" id="auditor-roi-readout">ROI: Full slice foreground</span>
             </div>
+
+            <div class="auditor-telemetry-strip mono-readout" id="auditor-telemetry-strip" hidden></div>
 
             <div class="auditor-nifti-exports" id="auditor-nifti-exports" hidden>
               <span class="auditor-export-label">Round-Trip NIfTI-1 (Affine Preserved):</span>
@@ -1135,6 +1258,86 @@
         </div>
       </div>
 
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <!-- TAB 6: LAZY-LOADED IN-BROWSER PYTHON (PYODIDE) SANDBOX             -->
+      <!-- ══════════════════════════════════════════════════════════════════ -->
+      <div class="wb-tabpanel" id="tabpanel-python" role="tabpanel" aria-labelledby="tab-python" hidden>
+        <div class="py-launch-card" id="pyodide-launch-card">
+          <div class="py-launch-copy">
+            <div class="py-launch-head">
+              <strong>Client-Side Python + NumPy Workbench (WebAssembly)</strong>
+              <span class="compute-badge is-cpu" id="pyodide-status-pill">Runtime: Not Loaded (0 KB fetched)</span>
+            </div>
+            <p class="py-launch-sub" id="pyodide-status-msg">
+              Runs strictly on demand in browser WebAssembly at $0.00 server cost. Includes an automatic in-memory <code>ivim_sandbox</code> bridge synced to active UI parameters and pure-NumPy helpers (plus optional PyPI install via <code>micropip</code>).
+            </p>
+          </div>
+          <button type="button" class="mini-btn mini-btn-primary" id="btn-init-pyodide">
+            Initialize Python Runtime (~12 MB, client-side WebAssembly)
+          </button>
+        </div>
+
+        <div class="py-toolbar-row">
+          <div class="py-starter-group" role="group" aria-label="Starter Python experiments">
+            <span class="param-switch-label">Starter Scripts:</span>
+            <button type="button" class="mini-btn is-active" data-py-starter="custom_conformal">1 · Custom Estimator + Conformal</button>
+            <button type="button" class="mini-btn" data-py-starter="continuous_sweep">2 · Continuous D* Coverage Sweep</button>
+            <button type="button" class="mini-btn" data-py-starter="observable_routing">3 · Observable-Signal Routing</button>
+          </div>
+          <div class="py-action-group">
+            <button type="button" class="mini-btn" id="btn-py-sync">↻ Sync Active UI State</button>
+            <button type="button" class="mini-btn" id="btn-py-reset">Reset Script</button>
+            <button type="button" class="mini-btn mini-btn-primary" id="btn-py-run">▶ Run Script (Ctrl+Enter)</button>
+          </div>
+        </div>
+
+        <div class="py-sandbox-grid">
+          <article class="panel-card" aria-labelledby="py-editor-title">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="panel-num">Interactive Script · Tab-Indent &amp; Ctrl/Cmd+Enter Supported</span>
+                <h2 class="panel-title" id="py-editor-title">Python Source (<code>ivim_sandbox</code> Connected)</h2>
+              </div>
+              <div class="panel-toolbar">
+                <span class="mono-readout" id="py-state-badge">State: Pending Sync</span>
+              </div>
+            </div>
+            <textarea id="pyodide-editor" class="py-editor" spellcheck="false" aria-label="In-browser Python workbench source editor"></textarea>
+          </article>
+
+          <div class="py-output-col">
+            <article class="panel-card" aria-labelledby="py-console-title">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <span class="panel-num">Standard Output &amp; Tracebacks</span>
+                  <h2 class="panel-title" id="py-console-title">Execution Console</h2>
+                </div>
+                <div class="panel-toolbar">
+                  <button type="button" class="mini-btn" id="btn-py-clear">Clear Console</button>
+                </div>
+              </div>
+              <pre class="py-console" id="pyodide-console" role="log" aria-live="polite"># Click "Initialize Python Runtime" or "Run Script" to boot WebAssembly NumPy and run against active UI state.</pre>
+            </article>
+
+            <article class="panel-card" aria-labelledby="py-plot-title">
+              <div class="panel-header">
+                <div class="panel-title-group">
+                  <span class="panel-num">Lightweight Canvas Hook · ivim_sandbox.plot(x, y, label=...)</span>
+                  <h2 class="panel-title" id="py-plot-title">Inline Diagnostic Plot</h2>
+                </div>
+                <div class="panel-toolbar">
+                  <button type="button" class="mini-btn" id="btn-py-clear-plot">Clear Plot</button>
+                  <button type="button" class="mini-btn" data-export-png="pyPlot" id="btn-py-plot-png">PNG</button>
+                </div>
+              </div>
+              <div class="canvas-wrap canvas-wrap-py">
+                <canvas id="canvas-pyodide-plot" role="img" aria-label="Inline Python diagnostic plot generated by ivim_sandbox.plot"></canvas>
+              </div>
+            </article>
+          </div>
+        </div>
+      </div>
+
       <!-- Live "Reproduce in Python" Collapsible Drawer -->
       <details class="python-drawer" id="python-drawer">
         <summary>
@@ -1144,7 +1347,10 @@
         <div class="python-drawer-body">
           <div class="python-drawer-bar">
             <span class="mono-readout">pip install conformal-ivim ivimbench</span>
-            <button type="button" class="pip-copy-btn" id="btn-copy-python">Copy Code</button>
+            <div class="python-drawer-actions">
+              <button type="button" class="mini-btn mini-btn-primary" id="btn-open-py-sandbox">Open Live Python Sandbox →</button>
+              <button type="button" class="pip-copy-btn" id="btn-copy-python">Copy Code</button>
+            </div>
           </div>
           <pre class="python-pre" tabindex="0" role="region" aria-label="Python reproduction snippet"><code id="python-snippet-code"># Loading Python snippet…</code></pre>
         </div>
@@ -1358,6 +1564,112 @@
                     <output class="mono-readout" id="cpmg-val-snr" for="cpmg-ctrl-snr">100</output>
                   </div>
                   <input type="range" id="cpmg-ctrl-snr" min="30" max="200" step="5" value="100" />
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Modality 5: Polychromatic Spectral CT Controls -->
+          <div id="suite-ctrl-spectral" class="suite-ctrl-pane" hidden>
+            <section class="ctrl-group" aria-labelledby="spectral-heading-geom">
+              <h2 class="ctrl-heading" id="spectral-heading-geom">Dual-kVp Source &amp; Filtration</h2>
+              <label class="sub-label" for="spectral-ctrl-pair">Spectral Pair</label>
+              <select class="ctrl-select" id="spectral-ctrl-pair" aria-label="Select dual-kVp filtration pair"></select>
+
+              <span class="sub-label">Decomposition Constraint</span>
+              <div class="two-col-row" role="group" aria-label="Spectral CT constraint mode">
+                <button type="button" class="seg-btn is-active" data-spectral-cmode="constrained" aria-pressed="true">Non-Neg (a<sub>I</sub> &ge; 0)</button>
+                <button type="button" class="seg-btn" data-spectral-cmode="unconstrained" aria-pressed="false">Unconstrained</button>
+              </div>
+              <p class="schedule-desc" id="spectral-desc">80 / 140 kVp + 0.4 mm Sn &middot; N&#x2080; = 10^6.18 photons/ray</p>
+            </section>
+
+            <section class="ctrl-group" aria-labelledby="spectral-heading-ray">
+              <h2 class="ctrl-heading" id="spectral-heading-ray">Photon Flux &amp; Path Lengths</h2>
+              <div class="slider-list">
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="spectral-ctrl-flux">Incident Flux log&#x2081;&#x2080;(N&#x2080;)</label>
+                    <output class="mono-readout" id="spectral-val-flux" for="spectral-ctrl-flux">10^6.18</output>
+                  </div>
+                  <input type="range" id="spectral-ctrl-flux" min="4.70" max="6.70" step="0.02" value="6.18" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="spectral-ctrl-aw">Water Thickness a<sub>W</sub></label>
+                    <output class="mono-readout" id="spectral-val-aw" for="spectral-ctrl-aw">24.0 g/cm&sup2;</output>
+                  </div>
+                  <input type="range" id="spectral-ctrl-aw" min="10" max="40" step="0.5" value="24" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="spectral-ctrl-ai">Iodine Density a<sub>I</sub></label>
+                    <output class="mono-readout" id="spectral-val-ai" for="spectral-ctrl-ai">25.0 mg/cm&sup2;</output>
+                  </div>
+                  <input type="range" id="spectral-ctrl-ai" min="0" max="80" step="1" value="25" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="spectral-ctrl-aca">Unmodeled Bone Ca <span class="slider-unit">(hardening)</span></label>
+                    <output class="mono-readout" id="spectral-val-aca" for="spectral-ctrl-aca">0.00 g/cm&sup2;</output>
+                  </div>
+                  <input type="range" id="spectral-ctrl-aca" min="0" max="1.0" step="0.05" value="0" />
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Modality 6: Radiotherapy Motion & Causal Drift-Aware Control -->
+          <div id="suite-ctrl-rt" class="suite-ctrl-pane" hidden>
+            <section class="ctrl-group" aria-labelledby="rt-heading-motion">
+              <h2 class="ctrl-heading" id="rt-heading-motion">Motion Regime &amp; Tracking Policy</h2>
+              <label class="sub-label" for="rt-ctrl-regime">Breathing Waveform Regime</label>
+              <select class="ctrl-select" id="rt-ctrl-regime">
+                <option value="stationary">Stationary Periodic Breathing</option>
+                <option value="baseline_drift" selected>Unmodeled Baseline Drift</option>
+                <option value="amplitude_fatigue">Amplitude Fatigue / Decay</option>
+                <option value="cough_transient">Cough Excursion + Drift</option>
+              </select>
+
+              <span class="sub-label">MLC Margin &amp; Gating Policy</span>
+              <div class="policy-grid" role="group" aria-label="RT motion control policy">
+                <button type="button" class="seg-btn is-active" data-rt-policy="van_herk" aria-pressed="true">van Herk Static</button>
+                <button type="button" class="seg-btn" data-rt-policy="static_1p5x" aria-pressed="false">1.5&times; Expanded</button>
+                <button type="button" class="seg-btn" data-rt-policy="causal_drift" aria-pressed="false">Causal Tracker + Gate</button>
+              </div>
+              <p class="schedule-desc" id="rt-desc">baseline drift &middot; Policy: van_herk &middot; Gate &plusmn;7.5 mm</p>
+            </section>
+
+            <section class="ctrl-group" aria-labelledby="rt-heading-params">
+              <h2 class="ctrl-heading" id="rt-heading-params">Kinematic &amp; MLC Geometry</h2>
+              <div class="slider-list">
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="rt-ctrl-drift">SI Baseline Drift (mm)</label>
+                    <output class="mono-readout" id="rt-val-drift" for="rt-ctrl-drift">8.5 mm</output>
+                  </div>
+                  <input type="range" id="rt-ctrl-drift" min="0" max="12" step="0.5" value="8.5" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="rt-ctrl-amp">Peak-to-Peak Amplitude (mm)</label>
+                    <output class="mono-readout" id="rt-val-amp" for="rt-ctrl-amp">6.0 mm</output>
+                  </div>
+                  <input type="range" id="rt-ctrl-amp" min="2" max="12" step="0.5" value="6" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="rt-ctrl-gate">Excursion Gate Window (mm)</label>
+                    <output class="mono-readout" id="rt-val-gate" for="rt-ctrl-gate">7.5 mm</output>
+                  </div>
+                  <input type="range" id="rt-ctrl-gate" min="3" max="12" step="0.5" value="7.5" />
+                </div>
+                <div class="slider-item">
+                  <div class="slider-label-row">
+                    <label for="rt-ctrl-mlcw">MLC Aperture Width (mm)</label>
+                    <output class="mono-readout" id="rt-val-mlcw" for="rt-ctrl-mlcw">12.0 mm</output>
+                  </div>
+                  <input type="range" id="rt-ctrl-mlcw" min="8" max="24" step="1" value="12" />
                 </div>
               </div>
             </section>
@@ -1605,9 +1917,12 @@
 
   <script src="./nifti_parser.js"></script>
   <script src="./qr_svg.js"></script>
+  <script src="./webgpu_ivim.js"></script>
   <script src="./ivim_worker.js"></script>
   <script src="./qmri_worker.js"></script>
   <script src="./ivim_explorer.js"></script>
   <script src="./qmri_suite.js"></script>
+  <script src="./story_mode.js"></script>
+  <script src="./pyodide_sandbox.js"></script>
 </body>
 </html>

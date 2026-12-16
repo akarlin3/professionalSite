@@ -1,6 +1,6 @@
 /* ============================================================================
- * qMRI UQ Explorer — Multi-Modality Web Worker Compute Engine (v6)
- * Modalities: DCE-MRI Perfusion · Anomalous Diffusion MRI · CPMG T2 Relaxometry
+ * Medical Physics UQ Explorer — Multi-Modality Web Worker Engine (v8)
+ * Modalities: DCE-MRI Perfusion · Anomalous Diffusion · CPMG T2 · Spectral CT · RT Motion
  * 100% client-side deterministic Mulberry32 · Analytical CRLB · Split-Conformal
  * Zero external dependencies · Zero API calls
  * ============================================================================ */
@@ -32,6 +32,12 @@
         } else if (type === 'cpmg') {
           const result = api.runCPMGExperiment(payload || {});
           self.postMessage({ type: 'cpmgResult', reqId, result });
+        } else if (type === 'spectral_ct') {
+          const result = api.runSpectralCTExperiment(payload || {});
+          self.postMessage({ type: 'spectralCtResult', reqId, result });
+        } else if (type === 'rt_motion') {
+          const result = api.runRTMotionExperiment(payload || {});
+          self.postMessage({ type: 'rtMotionResult', reqId, result });
         }
       } catch (err) {
         self.postMessage({
@@ -1621,6 +1627,774 @@
     };
   }
 
+  // ==========================================================================
+  // 4. MODALITY 5: SPECTRAL CT MATERIAL DECOMPOSITION (Polychromatic DECT)
+  // ==========================================================================
+  const SPECTRAL_CONFIGS = Object.freeze({
+    '80_140_sn04': { id: '80_140_sn04', label: '80/140 kVp + 0.4 mm Sn', kvpLow: 80, kvpHigh: 140, snMm: 0.4 },
+    '80_140': { id: '80_140', label: '80/140 kVp (Unfiltered)', kvpLow: 80, kvpHigh: 140, snMm: 0.0 },
+    '80_120': { id: '80_120', label: '80/120 kVp (Narrow Sep.)', kvpLow: 80, kvpHigh: 120, snMm: 0.0 },
+    '70_150_sn06': { id: '70_150_sn06', label: '70/150 kVp + 0.6 mm Sn', kvpLow: 70, kvpHigh: 150, snMm: 0.6 },
+  });
+
+  const SPECTRAL_PRESETS = Object.freeze({
+    clinical_tin: {
+      id: 'clinical_tin',
+      label: 'Tin-Filtered Clinical Dose (80/140+0.4Sn)',
+      pairId: '80_140_sn04',
+      constraintMode: 'constrained',
+      log10Flux: 6.18,
+      aWater: 24.0,
+      aIodineMg: 25.0,
+      aCalcium: 0.0,
+    },
+    photon_starved: {
+      id: 'photon_starved',
+      label: 'Photon-Starvation Wall (80/120, N0=5e4)',
+      pairId: '80_120',
+      constraintMode: 'constrained',
+      log10Flux: 4.70,
+      aWater: 28.0,
+      aIodineMg: 12.0,
+      aCalcium: 0.0,
+    },
+    calcium_hardening: {
+      id: 'calcium_hardening',
+      label: 'Unmodeled Bone Beam Hardening (+0.45 g/cm²)',
+      pairId: '80_140_sn04',
+      constraintMode: 'constrained',
+      log10Flux: 6.18,
+      aWater: 24.0,
+      aIodineMg: 25.0,
+      aCalcium: 0.45,
+    },
+  });
+
+  const DECT_ENERGIES = (() => {
+    const arr = new Float64Array(131); // 20..150 keV
+    for (let i = 0; i < 131; i++) arr[i] = 20.0 + i;
+    return arr;
+  })();
+
+  function kleinNishinaScaled(e) {
+    const a = e / 511.0;
+    const t1 = ((1.0 + a) / (a * a)) * ((2.0 * (1.0 + a)) / (1.0 + 2.0 * a) - Math.log(1.0 + 2.0 * a) / a);
+    const t2 = Math.log(1.0 + 2.0 * a) / (2.0 * a);
+    const t3 = -(1.0 + 3.0 * a) / ((1.0 + 2.0 * a) * (1.0 + 2.0 * a));
+    const a50 = 50.0 / 511.0;
+    const ref =
+      ((1.0 + a50) / (a50 * a50)) * ((2.0 * (1.0 + a50)) / (1.0 + 2.0 * a50) - Math.log(1.0 + 2.0 * a50) / a50) +
+      Math.log(1.0 + 2.0 * a50) / (2.0 * a50) -
+      (1.0 + 3.0 * a50) / ((1.0 + 2.0 * a50) * (1.0 + 2.0 * a50));
+    return (t1 + t2 + t3) / ref;
+  }
+
+  const DECT_MU = (() => {
+    const n = DECT_ENERGIES.length;
+    const water = new Float64Array(n);
+    const iodine = new Float64Array(n);
+    const calcium = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const e = DECT_ENERGIES[i];
+      const kn = kleinNishinaScaled(e);
+      water[i] = 0.032 * Math.pow(50.0 / e, 3.05) + 0.195 * kn;
+      const iodPe = e >= 33.2 ? 34.5 * Math.pow(33.2 / e, 2.75) : 4.2 * Math.pow(30.0 / e, 2.85);
+      iodine[i] = iodPe + 0.155 * kn;
+      calcium[i] = 0.56 * Math.pow(50.0 / e, 3.05) + 0.188 * kn;
+    }
+    return { water, iodine, calcium };
+  })();
+
+  function buildKramersSpectrum(kvp, alMm, snMm) {
+    const n = DECT_ENERGIES.length;
+    const spec = new Float64Array(n);
+    let sum = 0.0;
+    for (let i = 0; i < n; i++) {
+      const e = DECT_ENERGIES[i];
+      const raw = e < kvp ? (kvp - e) / e : 0.0;
+      if (raw <= 0.0) continue;
+      const muAl = 0.095 * Math.pow(50.0 / e, 2.95) + 0.055;
+      const muSn = e >= 29.2 ? 42.0 * Math.pow(29.2 / e, 2.7) : 6.0 * Math.pow(29.2 / e, 2.8);
+      const val = raw * Math.exp(-muAl * (alMm * 0.27) - muSn * (snMm * 0.73));
+      spec[i] = val;
+      sum += val;
+    }
+    if (sum > 0) {
+      for (let i = 0; i < n; i++) spec[i] /= sum;
+    }
+    return spec;
+  }
+
+  function spectralForward(specLow, specHigh, n0, aW, aI, aCa = 0.0) {
+    const n = DECT_ENERGIES.length;
+    let muL = 0.0, muH = 0.0;
+    let jLW = 0.0, jLI = 0.0, jHW = 0.0, jHI = 0.0;
+    const transL = new Float64Array(n);
+    const transH = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const att = Math.exp(-(aW * DECT_MU.water[i] + aI * DECT_MU.iodine[i] + aCa * DECT_MU.calcium[i]));
+      const wL = n0 * specLow[i] * att;
+      const wH = n0 * specHigh[i] * att;
+      transL[i] = wL;
+      transH[i] = wH;
+      muL += wL;
+      muH += wH;
+      jLW -= wL * DECT_MU.water[i];
+      jLI -= wL * DECT_MU.iodine[i];
+      jHW -= wH * DECT_MU.water[i];
+      jHI -= wH * DECT_MU.iodine[i];
+    }
+    return {
+      muL,
+      muH,
+      jac: [
+        [jLW, jLI],
+        [jHW, jHI],
+      ],
+      transL,
+      transH,
+    };
+  }
+
+  function fitSpectralVoxelWNLS(specLow, specHigh, n0, yL, yH, constraintMode) {
+    const sigElec2 = 144.0; // 12.0^2
+    const constrained = constraintMode !== 'unconstrained';
+    const loW = constrained ? 0.0 : -8.0;
+    const hiW = 60.0;
+    const loI = constrained ? 0.0 : -0.25;
+    const hiI = 0.4;
+
+    const evalCost = (aw, ai) => {
+      const fw = spectralForward(specLow, specHigh, n0, aw, ai, 0.0);
+      const rL = fw.muL - yL;
+      const rH = fw.muH - yH;
+      const wL = 1.0 / (Math.max(fw.muL, 1.0) + sigElec2);
+      const wH = 1.0 / (Math.max(fw.muH, 1.0) + sigElec2);
+      return {
+        cost: 0.5 * (wL * rL * rL + wH * rH * rH),
+        rL,
+        rH,
+        wL,
+        wH,
+        fw,
+      };
+    };
+
+    // Smart initial seed from effective ~50 & ~90 keV attenuation ratios
+    let aw = 24.0;
+    let ai = 0.02;
+    let cur = evalCost(aw, ai);
+    let lambda = 1e-4;
+
+    for (let it = 0; it < 22; it++) {
+      const j00 = cur.fw.jac[0][0], j01 = cur.fw.jac[0][1];
+      const j10 = cur.fw.jac[1][0], j11 = cur.fw.jac[1][1];
+      const h00 = cur.wL * j00 * j00 + cur.wH * j10 * j10 + lambda;
+      const h01 = cur.wL * j00 * j01 + cur.wH * j10 * j11;
+      const h11 = cur.wL * j01 * j01 + cur.wH * j11 * j11 + lambda * 1e-2;
+      const g0 = -(cur.wL * j00 * cur.rL + cur.wH * j10 * cur.rH);
+      const g1 = -(cur.wL * j01 * cur.rL + cur.wH * j11 * cur.rH);
+      const det = h00 * h11 - h01 * h01;
+      if (!Number.isFinite(det) || Math.abs(det) < 1e-18) {
+        lambda *= 4.0;
+        continue;
+      }
+      const dW = (h11 * g0 - h01 * g1) / det;
+      const dI = (h00 * g1 - h01 * g0) / det;
+      if (Math.abs(dW) < 1e-5 && Math.abs(dI) < 1e-6) break;
+
+      const candW = clamp(aw + dW, loW, hiW);
+      const candI = clamp(ai + dI, loI, hiI);
+      const next = evalCost(candW, candI);
+      if (next.cost <= cur.cost + 1e-12) {
+        aw = candW;
+        ai = candI;
+        cur = next;
+        lambda = Math.max(lambda * 0.35, 1e-7);
+      } else {
+        lambda *= 4.0;
+        if (lambda > 1e6) break;
+      }
+    }
+
+    // Check boundary at ai = 0 for constrained mode to guarantee exact boundary optimum
+    if (constrained && ai < 0.004) {
+      let bw = aw;
+      let bCur = evalCost(bw, 0.0);
+      for (let it = 0; it < 6; it++) {
+        const jwL = bCur.fw.jac[0][0];
+        const jwH = bCur.fw.jac[1][0];
+        const hw = bCur.wL * jwL * jwL + bCur.wH * jwH * jwH + 1e-6;
+        const gw = -(bCur.wL * jwL * bCur.rL + bCur.wH * jwH * bCur.rH);
+        const stepW = gw / hw;
+        bw = clamp(bw + stepW, loW, hiW);
+        bCur = evalCost(bw, 0.0);
+        if (Math.abs(stepW) < 1e-5) break;
+      }
+      if (bCur.cost <= cur.cost) {
+        aw = bw;
+        ai = 0.0;
+        cur = bCur;
+      }
+    }
+
+    // Compute local CRLB at fitted (aw, ai)
+    const sigL = Math.sqrt(Math.max(cur.fw.muL, 1.0) + sigElec2);
+    const sigH = Math.sqrt(Math.max(cur.fw.muH, 1.0) + sigElec2);
+    const crlb = computeCRLBFromJacobian(
+      [
+        [cur.fw.jac[0][0] / sigL, cur.fw.jac[0][1] / sigL],
+        [cur.fw.jac[1][0] / sigH, cur.fw.jac[1][1] / sigH],
+      ],
+      1.0,
+      2
+    );
+
+    return {
+      aW: aw,
+      aI: ai,
+      muLHat: cur.fw.muL,
+      muHHat: cur.fw.muH,
+      zeroRailed: constrained && ai <= 1e-4,
+      negativeEst: ai < 0.0,
+      crlbAI: Number.isFinite(crlb[1]) ? clamp(crlb[1], 0.0005, 0.25) : 0.25,
+    };
+  }
+
+  function runSpectralCTExperiment(rawParams = {}) {
+    const t0Perf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const pairId = SPECTRAL_CONFIGS[rawParams.pairId] ? rawParams.pairId : '80_140_sn04';
+    const cfg = SPECTRAL_CONFIGS[pairId];
+    const constraintMode = rawParams.constraintMode === 'unconstrained' ? 'unconstrained' : 'constrained';
+    const log10Flux = clamp(Number(rawParams.log10Flux ?? 6.18), 4.7, 6.7);
+    const n0 = Math.pow(10.0, log10Flux);
+    const aWater = clamp(Number(rawParams.aWater ?? 24.0), 10.0, 40.0);
+    const aIodineMg = clamp(Number(rawParams.aIodineMg ?? 25.0), 0.0, 80.0);
+    const aIodine = aIodineMg * 1e-3; // g/cm^2
+    const aCalcium = clamp(Number(rawParams.aCalcium ?? 0.0), 0.0, 1.0);
+    const coverage = clamp(Number(rawParams.coverage ?? 0.9), 0.5, 0.99);
+    const seed = (Number(rawParams.seed) >>> 0) || 20260616;
+
+    const specLow = buildKramersSpectrum(cfg.kvpLow, 3.5, 0.0);
+    const specHigh = buildKramersSpectrum(cfg.kvpHigh, 3.5, cfg.snMm);
+    const fwTrue = spectralForward(specLow, specHigh, n0, aWater, aIodine, aCalcium);
+
+    const sigElec2 = 144.0;
+    const sdL = Math.sqrt(Math.max(fwTrue.muL, 1.0) + sigElec2);
+    const sdH = Math.sqrt(Math.max(fwTrue.muH, 1.0) + sigElec2);
+
+    // True analytical 2x2 CRLB (at true water/iodine)
+    const fwPure = spectralForward(specLow, specHigh, n0, aWater, aIodine, 0.0);
+    const sdPureL = Math.sqrt(Math.max(fwPure.muL, 1.0) + sigElec2);
+    const sdPureH = Math.sqrt(Math.max(fwPure.muH, 1.0) + sigElec2);
+    const crlbTrueArr = computeCRLBFromJacobian(
+      [
+        [fwPure.jac[0][0] / sdPureL, fwPure.jac[0][1] / sdPureL],
+        [fwPure.jac[1][0] / sdPureH, fwPure.jac[1][1] / sdPureH],
+      ],
+      1.0,
+      2
+    );
+    const crlbIodineMg = Number.isFinite(crlbTrueArr[1]) ? crlbTrueArr[1] * 1000.0 : Infinity;
+
+    const randn = createNormalGenerator(seed ^ 0x53504354);
+    const zStar = zQuantileFromCoverage(coverage);
+    const nCal = 60;
+    const nTest = 60;
+    const calRes = [];
+    const testResults = [];
+    let railCount = 0;
+    let negCount = 0;
+    let naiveHitCount = 0;
+    let sumI = 0.0;
+    let sumSqErr = 0.0;
+
+    for (let i = 0; i < nCal + nTest; i++) {
+      const yL = Math.max(0.5, fwTrue.muL + sdL * randn());
+      const yH = Math.max(0.5, fwTrue.muH + sdH * randn());
+      const fit = fitSpectralVoxelWNLS(specLow, specHigh, n0, yL, yH, constraintMode);
+      const err = Math.abs(fit.aI - aIodine);
+      if (i < nCal) {
+        calRes.push(err);
+      } else {
+        sumI += fit.aI;
+        sumSqErr += (fit.aI - aIodine) ** 2;
+        if (fit.zeroRailed) railCount++;
+        if (fit.negativeEst) negCount++;
+
+        const nLo = constraintMode === 'constrained' ? Math.max(0.0, fit.aI - zStar * fit.crlbAI) : fit.aI - zStar * fit.crlbAI;
+        const nHi = fit.aI + zStar * fit.crlbAI;
+        const nHit = aIodine >= nLo - 1e-9 && aIodine <= nHi + 1e-9;
+        if (nHit) naiveHitCount++;
+
+        testResults.push({
+          testIndex: i - nCal + 1,
+          trueVal: aIodine,
+          hat: fit.aI,
+          aWHat: fit.aW,
+          yL,
+          yH,
+          muLHat: fit.muLHat,
+          muHHat: fit.muHHat,
+          zeroRailed: fit.zeroRailed,
+          negativeEst: fit.negativeEst,
+          naiveLo: nLo,
+          naiveHi: nHi,
+          naiveHit: nHit,
+          confLo: 0,
+          confHi: 0,
+          confHit: false,
+        });
+      }
+    }
+
+    const qHat = calibrateSplitConformal(calRes, coverage);
+    let confHitCount = 0;
+    let sumConfW = 0.0;
+    for (let i = 0; i < testResults.length; i++) {
+      const t = testResults[i];
+      t.confLo = constraintMode === 'constrained' ? Math.max(0.0, t.hat - qHat) : t.hat - qHat;
+      t.confHi = t.hat + qHat;
+      t.confHit = aIodine >= t.confLo - 1e-9 && aIodine <= t.confHi + 1e-9;
+      if (t.confHit) confHitCount++;
+      sumConfW += t.confHi - t.confLo;
+    }
+
+    // Photon-flux phase curve across 5 flux stops (CRLB + empirical railing %)
+    const fluxGrid = [4.7, 5.2, 5.7, 6.2, 6.7];
+    const fluxSweep = [];
+    const randnSw = createNormalGenerator(seed ^ 0x464c5558);
+    for (let k = 0; k < fluxGrid.length; k++) {
+      const n0Sw = Math.pow(10.0, fluxGrid[k]);
+      const fwSw = spectralForward(specLow, specHigh, n0Sw, aWater, aIodine, 0.0);
+      const sLSw = Math.sqrt(Math.max(fwSw.muL, 1.0) + sigElec2);
+      const sHSw = Math.sqrt(Math.max(fwSw.muH, 1.0) + sigElec2);
+      const cSw = computeCRLBFromJacobian(
+        [
+          [fwSw.jac[0][0] / sLSw, fwSw.jac[0][1] / sLSw],
+          [fwSw.jac[1][0] / sHSw, fwSw.jac[1][1] / sHSw],
+        ],
+        1.0,
+        2
+      );
+      let swRail = 0;
+      const nQuick = 16;
+      for (let q = 0; q < nQuick; q++) {
+        const yyL = Math.max(0.5, fwSw.muL + sLSw * randnSw());
+        const yyH = Math.max(0.5, fwSw.muH + sHSw * randnSw());
+        const fSw = fitSpectralVoxelWNLS(specLow, specHigh, n0Sw, yyL, yyH, 'constrained');
+        if (fSw.zeroRailed) swRail++;
+      }
+      fluxSweep.push({
+        log10Flux: fluxGrid[k],
+        n0: n0Sw,
+        crlbMg: Number.isFinite(cSw[1]) ? cSw[1] * 1000.0 : 250.0,
+        railingPct: (100.0 * swRail) / nQuick,
+      });
+    }
+
+    const meanBiasMg = (sumI / nTest - aIodine) * 1000.0;
+    const rmseMg = Math.sqrt(sumSqErr / nTest) * 1000.0;
+    const t1Perf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    return {
+      modality: 'spectral_ct',
+      elapsedMs: t1Perf - t0Perf,
+      params: {
+        pairId,
+        pairLabel: cfg.label,
+        constraintMode,
+        log10Flux,
+        n0,
+        aWater,
+        aIodineMg,
+        aCalcium,
+        coverage,
+        seed,
+      },
+      energiesKev: Array.from(DECT_ENERGIES),
+      spectra: {
+        transLow: Array.from(fwTrue.transL),
+        transHigh: Array.from(fwTrue.transH),
+        muLowTrue: fwTrue.muL,
+        muHighTrue: fwTrue.muH,
+      },
+      fluxSweep,
+      metrics: {
+        crlbIodineMg,
+        rmseMg,
+        meanBiasMg,
+        zeroRailingPct: (100.0 * railCount) / nTest,
+        negativePct: (100.0 * negCount) / nTest,
+        naiveCoveragePct: (100.0 * naiveHitCount) / nTest,
+        conformalCoveragePct: (100.0 * confHitCount) / nTest,
+        qHatMg: qHat * 1000.0,
+        meanConfWidthMg: (sumConfW / nTest) * 1000.0,
+        photonStarved: log10Flux <= 5.15 || fwTrue.muL < 220.0,
+      },
+      testResults,
+    };
+  }
+
+  // ==========================================================================
+  // 5. MODALITY 6: RADIOTHERAPY MOTION & CAUSAL DRIFT-AWARE CONTROL (RT Motion)
+  // ==========================================================================
+  const RT_PRESETS = Object.freeze({
+    stationary_nominal: {
+      id: 'stationary_nominal',
+      label: 'Stationary Periodic (van Herk Nominal)',
+      regime: 'stationary',
+      policy: 'van_herk',
+      driftMm: 0.0,
+      ampMm: 6.0,
+      gateMm: 7.5,
+      mlcWidthMm: 12.0,
+    },
+    drift_breakdown: {
+      id: 'drift_breakdown',
+      label: 'Non-Stationary Baseline Drift Breakdown',
+      regime: 'baseline_drift',
+      policy: 'van_herk',
+      driftMm: 8.5,
+      ampMm: 6.0,
+      gateMm: 7.5,
+      mlcWidthMm: 12.0,
+    },
+    causal_gate_rescue: {
+      id: 'causal_gate_rescue',
+      label: 'Cough + Drift: Causal Tracker & Gate Rescue',
+      regime: 'cough_transient',
+      policy: 'causal_drift',
+      driftMm: 7.5,
+      ampMm: 6.5,
+      gateMm: 6.5,
+      mlcWidthMm: 12.0,
+    },
+  });
+
+  const RT_Z_GRID = (() => {
+    const arr = new Float64Array(91); // -45..+45 mm (1 mm step)
+    for (let i = 0; i < 91; i++) arr[i] = -45.0 + i;
+    return arr;
+  })();
+
+  function rtErf(x) {
+    const sign = x < 0 ? -1 : 1;
+    const ax = Math.abs(x);
+    const t = 1.0 / (1.0 + 0.3275911 * ax);
+    const y =
+      1.0 -
+      (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) *
+        Math.exp(-ax * ax);
+    return sign * y;
+  }
+
+  function simulateRespiratoryTrace(regime, driftMm, ampMm, randn, randU) {
+    const nSteps = 120; // 60 s at dt = 0.5 s
+    const tArr = new Float64Array(nSteps);
+    const xArr = new Float64Array(nSteps);
+    const period = 3.8 + 0.7 * (randU() - 0.5);
+    const phi = randU() * Math.PI;
+    const coughTime = 16.0 + randU() * 26.0;
+    const driftSign = 1.0; // Superior/OAR-adjacent or target boundary drift direction
+    let rw = 0.0;
+
+    for (let k = 0; k < nSteps; k++) {
+      const t = k * 0.5;
+      tArr[k] = t;
+      const frac = t / 60.0;
+      const c = Math.cos((Math.PI * t) / period + phi);
+      const asym = Math.pow(c, 4) - 0.375;
+      const ampScale = regime === 'amplitude_fatigue' ? Math.exp(-0.48 * frac) : 1.0;
+      const wave = ampMm * ampScale * asym * 1.35 + randn() * 0.35;
+
+      let driftTerm = 0.0;
+      if (regime === 'baseline_drift') {
+        rw += randn() * 0.22;
+        driftTerm = driftSign * driftMm * frac + 0.6 * rw;
+      } else if (regime === 'amplitude_fatigue') {
+        driftTerm = driftSign * 0.65 * driftMm * frac;
+      } else if (regime === 'cough_transient') {
+        const dtC = t - coughTime;
+        const burst = 11.5 * Math.exp(-0.5 * (dtC / 1.1) * (dtC / 1.1));
+        const postStep = dtC > 0 ? driftSign * driftMm * 0.85 : 0.0;
+        driftTerm = burst + postStep;
+      }
+      xArr[k] = wave + driftTerm;
+    }
+    return { tArr, xArr };
+  }
+
+  function evaluateCausalTracker(xArr, gateMm) {
+    const n = xArr.length;
+    const muHat = new Float64Array(n);
+    const beamOn = new Uint8Array(n);
+    let runMu = xArr[0];
+    for (let k = 0; k < n; k++) {
+      const xk = xArr[k];
+      if (k > 0) {
+        // Strictly causal zero-lookahead exponential baseline tracking (only sees x[0..k])
+        const err = Math.abs(xk - runMu);
+        const alpha = err > gateMm ? 0.015 : 0.085;
+        runMu = (1.0 - alpha) * runMu + alpha * xk;
+      }
+      muHat[k] = runMu;
+      beamOn[k] = Math.abs(xk - runMu) <= gateMm ? 1 : 0;
+    }
+    return { muHat, beamOn };
+  }
+
+  function deliverDynamicMLCDose(xArr, policy, vanHerkM, gateMm, mlcWidthMm) {
+    const nZ = RT_Z_GRID.length;
+    const nSteps = xArr.length;
+    const penDenom = Math.SQRT2 * 3.2; // sigma_p = 3.2 mm
+    const { muHat, beamOn } =
+      policy === 'causal_drift'
+        ? evaluateCausalTracker(xArr, gateMm)
+        : { muHat: new Float64Array(nSteps), beamOn: new Uint8Array(nSteps).fill(1) };
+
+    const mLeft = policy === 'static_1p5x' ? 1.5 * vanHerkM : vanHerkM;
+    const mRight = policy === 'static_1p5x' ? 1.5 * vanHerkM : policy === 'causal_drift' ? 0.72 * vanHerkM : vanHerkM;
+    const ptvL = -(15.0 + mLeft);
+    const ptvR = 15.0 + mRight;
+    const halfA = 0.5 * mlcWidthMm;
+    const sweepStart = ptvL - halfA;
+    const sweepEnd = ptvR + halfA;
+
+    // Static reference normalization so static zero-motion CTV center receives 100% Rx
+    let refCenterDose = 0.0;
+    let activeSteps = 0;
+    for (let k = 0; k < nSteps; k++) {
+      const frac = k / Math.max(nSteps - 1, 1);
+      const center = sweepStart + frac * (sweepEnd - sweepStart);
+      const flu0 = 0.5 * (rtErf((0.0 - (center - halfA)) / penDenom) - rtErf((0.0 - (center + halfA)) / penDenom));
+      refCenterDose += flu0;
+      if (beamOn[k]) activeSteps++;
+    }
+    const normFactor = 100.0 / Math.max((refCenterDose * Math.max(activeSteps, 1)) / nSteps, 1e-6);
+
+    const dose = new Float64Array(nZ);
+    const activeIndices = [];
+    for (let k = 0; k < nSteps; k++) {
+      if (beamOn[k]) activeIndices.push(k);
+    }
+    if (!activeIndices.length) activeIndices.push(0);
+
+    for (let aIdx = 0; aIdx < activeIndices.length; aIdx++) {
+      const k = activeIndices[aIdx];
+      const frac = aIdx / Math.max(activeIndices.length - 1, 1);
+      const mlcCenter = sweepStart + frac * (sweepEnd - sweepStart);
+      const apLeft = mlcCenter - halfA;
+      const apRight = mlcCenter + halfA;
+      const trackOffset = policy === 'causal_drift' ? 0.88 * muHat[k] : 0.0;
+      const motionErr = xArr[k] - trackOffset;
+
+      for (let zi = 0; zi < nZ; zi++) {
+        const zShift = RT_Z_GRID[zi] - motionErr;
+        const flu = 0.5 * (rtErf((zShift - apLeft) / penDenom) - rtErf((zShift - apRight) / penDenom));
+        dose[zi] += flu;
+      }
+    }
+
+    for (let zi = 0; zi < nZ; zi++) dose[zi] *= normFactor;
+
+    const ctvDoses = [];
+    let oarSum = 0.0;
+    let oarCnt = 0;
+    for (let zi = 0; zi < nZ; zi++) {
+      const z = RT_Z_GRID[zi];
+      if (Math.abs(z) <= 15.0) ctvDoses.push(dose[zi]);
+      if (z >= 21.0 && z <= 36.0) {
+        oarSum += dose[zi];
+        oarCnt++;
+      }
+    }
+    ctvDoses.sort((a, b) => a - b);
+    const d95 = ctvDoses[Math.max(0, Math.floor(0.05 * (ctvDoses.length - 1)))];
+    const oarMean = oarSum / Math.max(oarCnt, 1);
+    const dutyCyclePct = (100.0 * activeSteps) / nSteps;
+    const d95Deficit = Math.max(0.0, 95.0 - d95);
+    const regret = 4.0 * d95Deficit + oarMean;
+
+    return {
+      dose,
+      muHat,
+      beamOn,
+      d95,
+      d95Deficit,
+      oarMean,
+      dutyCyclePct,
+      regret,
+    };
+  }
+
+  function runRTMotionExperiment(rawParams = {}) {
+    const t0Perf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const regime = ['stationary', 'baseline_drift', 'amplitude_fatigue', 'cough_transient'].includes(rawParams.regime)
+      ? rawParams.regime
+      : 'baseline_drift';
+    const policy = ['van_herk', 'static_1p5x', 'causal_drift'].includes(rawParams.policy)
+      ? rawParams.policy
+      : 'van_herk';
+    const driftMm = clamp(Number(rawParams.driftMm ?? 7.5), 0.0, 12.0);
+    const ampMm = clamp(Number(rawParams.ampMm ?? 6.0), 2.0, 12.0);
+    const gateMm = clamp(Number(rawParams.gateMm ?? 7.5), 3.0, 12.0);
+    const mlcWidthMm = clamp(Number(rawParams.mlcWidthMm ?? 12.0), 8.0, 24.0);
+    const coverage = clamp(Number(rawParams.coverage ?? 0.9), 0.5, 0.99);
+    const seed = (Number(rawParams.seed) >>> 0) || 20260616;
+
+    const vanHerkM = 2.5 * 1.5 + 0.7 * 2.5; // 5.50 mm nominal margin
+    const randU = mulberry32(seed ^ 0x52544d4f);
+    const randn = createNormalGenerator(seed ^ 0x4d4c4331);
+    const zStar = zQuantileFromCoverage(coverage);
+
+    // Calibrate stationary baseline expectation D95_nom (~98%) and stationary std (~1.7%)
+    const statD95 = [];
+    for (let s = 0; s < 30; s++) {
+      const tr = simulateRespiratoryTrace('stationary', 0.0, ampMm, randn, randU);
+      const del = deliverDynamicMLCDose(tr.xArr, policy, vanHerkM, gateMm, mlcWidthMm);
+      statD95.push(del.d95);
+    }
+    const statMeanD95 = statD95.reduce((a, b) => a + b, 0) / statD95.length;
+    const statSdD95 = Math.max(
+      1.1,
+      Math.sqrt(statD95.reduce((a, v) => a + (v - statMeanD95) ** 2, 0) / Math.max(statD95.length - 1, 1))
+    );
+
+    const nCal = 60;
+    const nTest = 60;
+    const calItems = [];
+    const testItems = [];
+
+    for (let i = 0; i < nCal + nTest; i++) {
+      const tr = simulateRespiratoryTrace(regime, driftMm, ampMm, randn, randU);
+      const del = deliverDynamicMLCDose(tr.xArr, policy, vanHerkM, gateMm, mlcWidthMm);
+      // Observable early-vs-late mean shift feature for predicting fraction D95
+      let sumFirst = 0.0, sumLast = 0.0;
+      for (let k = 0; k < 20; k++) sumFirst += tr.xArr[k];
+      for (let k = 100; k < 120; k++) sumLast += tr.xArr[k];
+      const obsDrift = Math.abs(sumLast / 20.0 - sumFirst / 20.0);
+      const row = { tr, del, obsDrift };
+      if (i < nCal) calItems.push(row);
+      else testItems.push(row);
+    }
+
+    // Fit simple linear predictor D95_hat = b0 + b1 * obsDrift on calibration cohort
+    let mX = 0.0, mY = 0.0;
+    for (let i = 0; i < nCal; i++) {
+      mX += calItems[i].obsDrift / nCal;
+      mY += calItems[i].del.d95 / nCal;
+    }
+    let sxx = 0.0, sxy = 0.0;
+    for (let i = 0; i < nCal; i++) {
+      const dx = calItems[i].obsDrift - mX;
+      sxx += dx * dx;
+      sxy += dx * (calItems[i].del.d95 - mY);
+    }
+    const b1 = sxx > 1e-6 ? sxy / sxx : 0.0;
+    const b0 = mY - b1 * mX;
+
+    const calAbsRes = [];
+    for (let i = 0; i < nCal; i++) {
+      const hat = clamp(b0 + b1 * calItems[i].obsDrift, 40.0, 105.0);
+      calAbsRes.push(Math.abs(calItems[i].del.d95 - hat));
+    }
+    const qHat = calibrateSplitConformal(calAbsRes, coverage);
+
+    let sumD95 = 0.0, sumDeficit = 0.0, sumOar = 0.0, sumDuty = 0.0, sumRegret = 0.0;
+    let naiveHitCount = 0, confHitCount = 0, sumConfW = 0.0;
+    const testResults = [];
+
+    for (let i = 0; i < nTest; i++) {
+      const it = testItems[i];
+      const trueD95 = it.del.d95;
+      const hatD95 = clamp(b0 + b1 * it.obsDrift, 40.0, 105.0);
+
+      // Naive Stationary-Assumption Interval around statMeanD95
+      const nLo = clamp(statMeanD95 - zStar * statSdD95, 40.0, 105.0);
+      const nHi = clamp(statMeanD95 + zStar * statSdD95, 40.0, 105.0);
+      const nHit = trueD95 >= nLo && trueD95 <= nHi;
+      if (nHit) naiveHitCount++;
+
+      // Distribution-Free Split-Conformal Interval around observable drift predictor
+      const cLo = clamp(hatD95 - qHat, 35.0, 105.0);
+      const cHi = clamp(hatD95 + qHat, 35.0, 105.0);
+      const cHit = trueD95 >= cLo && trueD95 <= cHi;
+      if (cHit) confHitCount++;
+
+      sumD95 += trueD95;
+      sumDeficit += it.del.d95Deficit;
+      sumOar += it.del.oarMean;
+      sumDuty += it.del.dutyCyclePct;
+      sumRegret += it.del.regret;
+      sumConfW += cHi - cLo;
+
+      testResults.push({
+        testIndex: i + 1,
+        trueVal: trueD95,
+        hat: hatD95,
+        d95Deficit: it.del.d95Deficit,
+        oarMean: it.del.oarMean,
+        dutyCyclePct: it.del.dutyCyclePct,
+        naiveLo: nLo,
+        naiveHi: nHi,
+        naiveHit: nHit,
+        confLo: cLo,
+        confHi: cHi,
+        confHit: cHit,
+        xTrace: Array.from(it.tr.xArr),
+        muHat: Array.from(it.del.muHat),
+        beamOn: Array.from(it.del.beamOn),
+        doseProfile: Array.from(it.del.dose),
+      });
+    }
+
+    // Companion comparison profiles on test realization #0 (van Herk vs Causal Drift-Aware)
+    const repTrace = testItems[0].tr.xArr;
+    const compVanHerk = deliverDynamicMLCDose(repTrace, 'van_herk', vanHerkM, gateMm, mlcWidthMm);
+    const compCausal = deliverDynamicMLCDose(repTrace, 'causal_drift', vanHerkM, gateMm, mlcWidthMm);
+
+    const t1Perf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    return {
+      modality: 'rt_motion',
+      elapsedMs: t1Perf - t0Perf,
+      params: {
+        regime,
+        policy,
+        driftMm,
+        ampMm,
+        gateMm,
+        mlcWidthMm,
+        vanHerkM,
+        coverage,
+        seed,
+      },
+      tGrid: Array.from(testItems[0].tr.tArr),
+      zGrid: Array.from(RT_Z_GRID),
+      comparison: {
+        vanHerkDose: Array.from(compVanHerk.dose),
+        causalDose: Array.from(compCausal.dose),
+        vanHerkD95: compVanHerk.d95,
+        causalD95: compCausal.d95,
+        vanHerkOar: compVanHerk.oarMean,
+        causalOar: compCausal.oarMean,
+      },
+      metrics: {
+        meanD95Pct: sumD95 / nTest,
+        meanDeficitPct: sumDeficit / nTest,
+        meanOarPct: sumOar / nTest,
+        meanDutyPct: sumDuty / nTest,
+        meanRegret: sumRegret / nTest,
+        naiveCoveragePct: (100.0 * naiveHitCount) / nTest,
+        conformalCoveragePct: (100.0 * confHitCount) / nTest,
+        qHat,
+        meanConfWidth: sumConfW / nTest,
+        vanHerkM,
+      },
+      testResults,
+    };
+  }
+
   return {
     DCE_PRESETS,
     DCE_BOUNDS,
@@ -1630,6 +2404,9 @@
     CPMG_TE_MS,
     CPMG_T2_GRID,
     CPMG_MYELIN_CUTOFF_MS,
+    SPECTRAL_CONFIGS,
+    SPECTRAL_PRESETS,
+    RT_PRESETS,
     clamp,
     mulberry32,
     parkerBloodAIF,
@@ -1639,5 +2416,7 @@
     runDCEExperiment,
     runAnomalousExperiment,
     runCPMGExperiment,
+    runSpectralCTExperiment,
+    runRTMotionExperiment,
   };
 });

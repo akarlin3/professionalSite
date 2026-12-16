@@ -12,6 +12,21 @@ const STRICT_CSP = [
   "upgrade-insecure-requests",
 ].join("; ");
 
+const DEMO_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: blob: https:",
+  "connect-src 'self' https://cdn.jsdelivr.net https://pypi.org https://files.pythonhosted.org",
+  "worker-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self' mailto:",
+  "frame-ancestors 'none'",
+  "upgrade-insecure-requests",
+].join("; ");
+
 const SECTION_ALIASES = {
   "/about": "/#about",
   "/research": "/#research",
@@ -21,11 +36,11 @@ const SECTION_ALIASES = {
   "/contact": "/#contact",
 };
 
-function withSecurityHeaders(response) {
+function withSecurityHeaders(response, csp = STRICT_CSP) {
   const headers = new Headers(response.headers);
   const contentType = headers.get("content-type") || "";
   if (contentType.includes("text/html")) {
-    headers.set("Content-Security-Policy", STRICT_CSP);
+    headers.set("Content-Security-Policy", csp);
   }
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
@@ -37,7 +52,7 @@ function withSecurityHeaders(response) {
   });
 }
 
-async function fetchAssetFollowRedirects(request, env, origin, assetPath) {
+async function fetchAssetFollowRedirects(request, env, origin, assetPath, csp = STRICT_CSP) {
   let targetUrl = new URL(assetPath, origin);
   const init = {
     method: request.method,
@@ -52,7 +67,7 @@ async function fetchAssetFollowRedirects(request, env, origin, assetPath) {
     res = await env.ASSETS.fetch(new Request(targetUrl.toString(), init));
     hops += 1;
   }
-  return withSecurityHeaders(res);
+  return withSecurityHeaders(res, csp);
 }
 
 export default {
@@ -60,19 +75,20 @@ export default {
     const url = new URL(request.url);
     const host = url.hostname.toLowerCase();
     const isDemoHost = host === "demo" || host.startsWith("demo.");
+    const isDemoPath = url.pathname === "/demo" || url.pathname.startsWith("/demo/");
     const cleanPath = url.pathname.replace(/\/+$/, "") || "/";
 
     // Subdomain rewrite: any demo.<domain> host serves ./public/demo/* at root
     if (isDemoHost) {
       if (cleanPath === "/favicon.svg" || cleanPath === "/llms.txt") {
         const rootAssetUrl = new URL(cleanPath, url.origin);
-        return withSecurityHeaders(await env.ASSETS.fetch(new Request(rootAssetUrl.toString(), request)));
+        return withSecurityHeaders(await env.ASSETS.fetch(new Request(rootAssetUrl.toString(), request)), STRICT_CSP);
       }
       if (cleanPath === "/" || cleanPath === "/index.html" || cleanPath === "/demo" || cleanPath === "/demo/index.html") {
-        return fetchAssetFollowRedirects(request, env, url.origin, "/demo/");
+        return fetchAssetFollowRedirects(request, env, url.origin, "/demo/", DEMO_CSP);
       }
       const subPath = url.pathname.startsWith("/demo/") ? url.pathname : `/demo${url.pathname}`;
-      return fetchAssetFollowRedirects(request, env, url.origin, subPath);
+      return fetchAssetFollowRedirects(request, env, url.origin, subPath, DEMO_CSP);
     }
 
     // Path-based canonical trailing slash for /demo -> /demo/ so relative assets resolve cleanly
@@ -85,9 +101,9 @@ export default {
     }
 
     if (cleanPath === "/" || cleanPath === "/index.html") {
-      return fetchAssetFollowRedirects(request, env, url.origin, "/");
+      return fetchAssetFollowRedirects(request, env, url.origin, "/", STRICT_CSP);
     }
 
-    return withSecurityHeaders(await env.ASSETS.fetch(request));
+    return withSecurityHeaders(await env.ASSETS.fetch(request), isDemoPath ? DEMO_CSP : STRICT_CSP);
   },
 };

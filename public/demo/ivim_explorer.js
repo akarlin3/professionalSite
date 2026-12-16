@@ -1,24 +1,26 @@
 /* ============================================================================
- * IVIM UQ Explorer v5 — Interactive Controller, Web Worker Bridge & Canvas Renderer
+ * Medical Physics UQ Explorer v8 — IVIM Workbench, WebGPU Bridge & Canvas Renderer
  * Pure vanilla ES6 JavaScript · Zero external dependencies · Zero API calls
- * Companion interactive sandbox for sextantIVIM, conformalIVIM & IVIMBench
+ * Companion interactive workbench for identifiability diagnostics, conformalIVIM & IVIMBench
  * ============================================================================ */
 (function (root, factory) {
   let Engine = root.IVIMEngine;
   let NIfTI = root.NIfTIParser;
   let QRGen = root.QRCodeSVG;
+  let WebGPU = root.WebGPUIVIM;
   if (typeof module === 'object' && module.exports) {
     if (!Engine) Engine = require('./ivim_worker.js');
     if (!NIfTI) NIfTI = require('./nifti_parser.js');
     if (!QRGen) QRGen = require('./qr_svg.js');
+    if (!WebGPU) WebGPU = require('./webgpu_ivim.js');
   }
-  const api = factory(Engine, NIfTI, QRGen);
+  const api = factory(Engine, NIfTI, QRGen, WebGPU);
   if (typeof module === 'object' && module.exports) {
     module.exports = api;
   } else {
     root.IVIMExplorer = api;
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (Engine, NIfTI, QRGen) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Engine, NIfTI, QRGen, WebGPU) {
   'use strict';
 
   const {
@@ -55,12 +57,18 @@
     PHANTOM_REGION_NAMES,
     medianOf,
     smoothSlice2DGaussian,
+    preparePhantomBatch,
     runPhantomExperiment,
     computeAbstentionMetrics,
     computeDecisionCurveAnalysis,
     ACTIVE_CANDIDATE_B,
     runActiveAcquisitionSimulation,
+    prepareClinicalSliceBatch,
     auditClinicalSlice,
+    auditClinicalVolume,
+    CONDITIONAL_DSTAR_BINS_E3,
+    extractObservableRoutingFeatures,
+    runConditionalDiagnostics,
     runABProtocolComparison,
     optimizeBScheduleDOptimal,
     parseAndFitUserVoxel,
@@ -2502,6 +2510,237 @@
   }
 
   // --------------------------------------------------------------------------
+  // 5B. Conditional Coverage & Signed Bias / Miss Split Renderers (v8)
+  // --------------------------------------------------------------------------
+  function renderCondCoveragePanel(canvas, diag, routeMode) {
+    if (!canvas || !diag || !Array.isArray(diag.bins) || !diag.bins.length) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const pad = { top: 20, right: 18, bottom: 36, left: 46 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+
+    const bins = diag.bins;
+    const minDs = bins[0].trueDs_e3;
+    const maxDs = bins[bins.length - 1].trueDs_e3;
+    let yMin = 40;
+    for (let i = 0; i < bins.length; i++) {
+      yMin = Math.min(
+        yMin,
+        bins[i].naiveCovPct,
+        bins[i].splitCovPct,
+        bins[i].adaptiveCovPct,
+        bins[i].pluginRoutedCovPct,
+        bins[i].observableRoutedCovPct
+      );
+    }
+    yMin = Math.max(0, Math.floor(yMin / 10) * 10 - 5);
+    const yMax = 103;
+    const xOf = (ds) => pad.left + ((ds - minDs) / Math.max(maxDs - minDs, 1)) * pw;
+    const yOf = (c) => pad.top + ph * (1 - clamp((c - yMin) / (yMax - yMin), 0, 1));
+
+    // Subtle high-D* (> 50) shading
+    const x50 = xOf(diag.thresholdDs_e3 || 50);
+    ctx.fillStyle = P.coralDim;
+    ctx.fillRect(x50, pad.top, pad.left + pw - x50, ph);
+
+    ctx.strokeStyle = P.grid;
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'right';
+    for (let v = Math.ceil(yMin / 20) * 20; v <= 100; v += 20) {
+      const y = yOf(v);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + pw, y);
+      ctx.stroke();
+      ctx.fillText(`${v}%`, pad.left - 5, y + 3);
+    }
+    ctx.textAlign = 'center';
+    for (let i = 0; i < bins.length; i++) {
+      const ds = bins[i].trueDs_e3;
+      const x = xOf(ds);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.top);
+      ctx.lineTo(x, pad.top + ph);
+      ctx.stroke();
+      ctx.fillText(String(ds), x, pad.top + ph + 14);
+    }
+
+    // Nominal (1 - alpha) dashed horizontal target line
+    const yNom = yOf(diag.targetCoveragePct || 90);
+    ctx.save();
+    ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = P.ink2;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, yNom);
+    ctx.lineTo(pad.left + pw, yNom);
+    ctx.stroke();
+    ctx.restore();
+
+    function drawSeries(accessor, color, lineW, dashed) {
+      ctx.save();
+      if (dashed) ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = lineW;
+      ctx.beginPath();
+      for (let i = 0; i < bins.length; i++) {
+        const x = xOf(bins[i].trueDs_e3);
+        const y = yOf(accessor(bins[i]));
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = color;
+      for (let i = 0; i < bins.length; i++) {
+        ctx.beginPath();
+        ctx.arc(xOf(bins[i].trueDs_e3), yOf(accessor(bins[i])), lineW > 2.2 ? 3.4 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    drawSeries((b) => b.naiveCovPct, P.coral, 1.8, true);
+    drawSeries((b) => b.splitCovPct, P.gold, 1.8, false);
+    drawSeries((b) => b.adaptiveCovPct, P.violet, 1.7, false);
+    drawSeries(
+      (b) => (routeMode === 'observable' ? b.observableRoutedCovPct : b.pluginRoutedCovPct),
+      P.teal,
+      2.6,
+      false
+    );
+
+    ctx.fillStyle = P.coral;
+    ctx.textAlign = 'left';
+    ctx.font = `9.5px ${P.mono}`;
+    ctx.fillText('High-D* Wall (>=50)', x50 + 5, pad.top + 12);
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, ph);
+    ctx.fillStyle = P.ink3;
+    ctx.font = `10px ${P.mono}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('True Pseudo-Diffusion D* (×10⁻³ mm²/s)', pad.left + pw / 2, h - 6);
+  }
+
+  function renderCondBiasPanel(canvas, diag, routeMode) {
+    if (!canvas || !diag || !Array.isArray(diag.bins) || !diag.bins.length) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const pad = { top: 18, right: 16, bottom: 34, left: 48 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+    const gap = 16;
+    const biasH = ph * 0.58;
+    const missTop = pad.top + biasH + gap;
+    const missH = ph - biasH - gap;
+
+    const bins = diag.bins;
+    const minDs = bins[0].trueDs_e3;
+    const maxDs = bins[bins.length - 1].trueDs_e3;
+    const xOf = (ds) => pad.left + ((ds - minDs) / Math.max(maxDs - minDs, 1)) * pw;
+
+    let biasMin = -25;
+    let biasMax = 25;
+    for (let i = 0; i < bins.length; i++) {
+      biasMin = Math.min(biasMin, bins[i].p25Bias_e3, bins[i].meanBias_e3);
+      biasMax = Math.max(biasMax, bins[i].p75Bias_e3, bins[i].meanBias_e3);
+    }
+    const yOfB = (v) => pad.top + biasH * (1 - clamp((v - biasMin) / Math.max(biasMax - biasMin, 1), 0, 1));
+
+    // Top track: Bias + IQR ribbon
+    ctx.fillStyle = P.trackBg;
+    ctx.fillRect(pad.left, pad.top, pw, biasH);
+    const yZero = yOfB(0);
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = P.axis;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, yZero);
+    ctx.lineTo(pad.left + pw, yZero);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = P.goldDim;
+    ctx.beginPath();
+    for (let i = 0; i < bins.length; i++) {
+      const x = xOf(bins[i].trueDs_e3);
+      const y = yOfB(bins[i].p75Bias_e3);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    for (let i = bins.length - 1; i >= 0; i--) {
+      ctx.lineTo(xOf(bins[i].trueDs_e3), yOfB(bins[i].p25Bias_e3));
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = P.goldBright;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let i = 0; i < bins.length; i++) {
+      const x = xOf(bins[i].trueDs_e3);
+      const y = yOfB(bins[i].meanBias_e3);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    ctx.font = `9.5px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'right';
+    ctx.fillText(`+${Math.round(biasMax)}`, pad.left - 5, pad.top + 10);
+    ctx.fillText('0', pad.left - 5, yZero + 3);
+    ctx.fillText(`${Math.round(biasMin)}`, pad.left - 5, pad.top + biasH - 2);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.goldBright;
+    ctx.fillText('E[D̂* − D*] ± IQR (×10⁻³)', pad.left + 6, pad.top + 11);
+
+    // Bottom track: Directional miss split (% Below Lower Bound vs % Above Upper Bound)
+    ctx.fillStyle = P.trackBg;
+    ctx.fillRect(pad.left, missTop, pw, missH);
+    const maxMiss = 35;
+    const yOfM = (pct) => missTop + missH * (1 - clamp(pct / maxMiss, 0, 1));
+    const slotW = pw / bins.length;
+    const bw = Math.max(4, Math.min(13, slotW * 0.28));
+
+    for (let i = 0; i < bins.length; i++) {
+      const b = bins[i];
+      const cx = xOf(b.trueDs_e3);
+      const clampedCx = clamp(cx, pad.left + bw + 3, pad.left + pw - bw - 3);
+      const loPct = routeMode === 'observable' ? b.belowLowerObsPct : b.belowLowerPlugPct;
+      const hiPct = routeMode === 'observable' ? b.aboveUpperObsPct : b.aboveUpperPlugPct;
+      const hLo = missTop + missH - yOfM(loPct);
+      const hHi = missTop + missH - yOfM(hiPct);
+
+      ctx.fillStyle = P.coral;
+      ctx.fillRect(clampedCx - bw - 1, missTop + missH - hLo, bw, hLo);
+      ctx.fillStyle = P.teal;
+      ctx.fillRect(clampedCx + 1, missTop + missH - hHi, bw, hHi);
+
+      ctx.fillStyle = P.ink3;
+      ctx.textAlign = 'center';
+      ctx.fillText(String(b.trueDs_e3), clampedCx, missTop + missH + 12);
+    }
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = P.ink2;
+    ctx.fillText('Miss % Split: Coral=<Lo · Teal=>Hi', pad.left + 6, missTop + 11);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = P.ink3;
+    ctx.fillText(`${maxMiss}%`, pad.left - 5, missTop + 10);
+    ctx.fillText('0%', pad.left - 5, missTop + missH);
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, biasH);
+    ctx.strokeRect(pad.left, missTop, pw, missH);
+    ctx.fillStyle = P.ink3;
+    ctx.font = `10px ${P.mono}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('True D* Bin (×10⁻³ mm²/s)', pad.left + pw / 2, h - 6);
+  }
+
+  // --------------------------------------------------------------------------
   // 6. Main Interactive Application Controller
   // --------------------------------------------------------------------------
   function initExplorerApp() {
@@ -2510,7 +2749,9 @@
 
     if (typeof window !== 'undefined' && window.location) {
       const modParam = new URLSearchParams(window.location.search).get('mod');
-      window.__QMRI_ACTIVE_MOD__ = ['ivim', 'dce', 'anomalous', 'cpmg'].includes(modParam) ? modParam : 'ivim';
+      window.__QMRI_ACTIVE_MOD__ = ['ivim', 'dce', 'anomalous', 'cpmg', 'spectral_ct', 'rt_motion'].includes(modParam)
+        ? modParam
+        : 'ivim';
     }
 
     // Point back-link cleanly to parent domain when served on demo.<domain>
@@ -2580,6 +2821,10 @@
       lastResult: null,
       lastWallMap: null,
       rescan: false,
+      revDiagOpen: false,
+      routeMode: 'plugin',
+      lastCondDiag: null,
+      forceCpu: false,
       lastPhantom: null,
       phantomDirty: true,
       phantomShowRailOverlay: true,
@@ -2624,7 +2869,7 @@
     // Hydrate from URL query parameters
     if (typeof window !== 'undefined' && window.location && window.location.search) {
       const q = new URLSearchParams(window.location.search);
-      if (['cohort', 'phantom', 'abdiff', 'auditor', 'active'].includes(q.get('tab'))) {
+      if (['cohort', 'phantom', 'abdiff', 'auditor', 'active', 'python'].includes(q.get('tab'))) {
         state.activeTab = q.get('tab');
       }
       if (['Ds', 'f', 'D'].includes(q.get('param'))) {
@@ -2676,6 +2921,8 @@
       if (['biexp', 'triexp', 'kurtosis'].includes(q.get('reality'))) state.reality = q.get('reality');
       if (q.get('bayes') === '1') state.bayesOverlay = true;
       if (q.get('nfGuard') === '0') state.nfGuard = false;
+      if (q.get('revDiag') === '1') state.revDiagOpen = true;
+      if (['plugin', 'observable'].includes(q.get('routeMode'))) state.routeMode = q.get('routeMode');
       if (q.get('seed')) state.seed = (parseInt(q.get('seed'), 10) >>> 0) || 20260613;
       if (q.get('theme') === 'light') state.theme = 'light';
       if (q.get('rescan') === '1') state.rescan = true;
@@ -2762,6 +3009,7 @@
         abdiff: document.getElementById('tabpanel-abdiff'),
         auditor: document.getElementById('tabpanel-auditor'),
         active: document.getElementById('tabpanel-active'),
+        python: document.getElementById('tabpanel-python'),
       },
       paramBtns: Array.from(document.querySelectorAll('[data-param]')),
       scenarioBtns: Array.from(document.querySelectorAll('[data-scenario]')),
@@ -2789,7 +3037,7 @@
       kpiShiftVal: document.getElementById('kpi-shift-val'),
       kpiShiftSub: document.getElementById('kpi-shift-sub'),
 
-      // Tab 1 canvases, Bayes, Two-Family Shift Power & Scan-Rescan
+      // Tab 1 canvases, Bayes, Two-Family Shift Power, Conditional Routing & Scan-Rescan
       logToggleBtn: document.getElementById('btn-toggle-log'),
       btnToggleBayes: document.getElementById('btn-toggle-bayes'),
       legendBayes: document.getElementById('legend-bayes'),
@@ -2808,6 +3056,16 @@
       shiftFam2Readout: document.getElementById('shift-fam2-readout'),
       shiftPowerReadout: document.getElementById('shift-power-readout'),
       canvasShiftPower: document.getElementById('canvas-shift-power'),
+      toggleRevDiagBtn: document.getElementById('btn-toggle-rev-diag'),
+      revDiagPanel: document.getElementById('rev-diag-panel'),
+      routeModeBtns: Array.from(document.querySelectorAll('[data-route-mode]')),
+      revDiagStatus: document.getElementById('rev-diag-status'),
+      routeStatAcc: document.getElementById('route-stat-acc'),
+      routeStatCov: document.getElementById('route-stat-cov'),
+      routeStatMisroute: document.getElementById('route-stat-misroute'),
+      condCovMeta: document.getElementById('cond-cov-meta'),
+      canvasCondCov: document.getElementById('canvas-cond-cov'),
+      canvasCondBias: document.getElementById('canvas-cond-bias'),
       toggleRescanBtn: document.getElementById('btn-toggle-rescan'),
       rescanPanel: document.getElementById('rescan-panel'),
       rescanWcvBadge: document.getElementById('rescan-wcv-badge'),
@@ -2817,10 +3075,13 @@
       rescanValBias: document.getElementById('rescan-val-bias'),
       canvasBlandAltman: document.getElementById('canvas-bland-altman'),
 
-      // Tab 2 phantom + Tier 1–3 remediation + Abstention + DCA
+      // Tab 2 phantom + WebGPU + Tier 1–3 remediation + Abstention + DCA
       phantomRailBtn: document.getElementById('btn-phantom-rail-overlay'),
       recomputePhantomBtn: document.getElementById('btn-recompute-phantom'),
       exportPhantomGridBtn: document.getElementById('btn-export-phantom-grid'),
+      phantomComputeBadge: document.getElementById('phantom-compute-badge'),
+      ctrlForceCpuPhantom: document.getElementById('ctrl-force-cpu-phantom'),
+      phantomComputeTelemetry: document.getElementById('phantom-compute-telemetry'),
       phantomProgressWrap: document.getElementById('phantom-progress-wrap'),
       phantomProgressLabel: document.getElementById('phantom-progress-label'),
       phantomProgress: document.getElementById('phantom-progress'),
@@ -2868,8 +3129,10 @@
       applyOptExplorerBtn: document.getElementById('btn-apply-opt-explorer'),
       applyOptProtoBBtn: document.getElementById('btn-apply-opt-protob'),
 
-      // Tab 4 Client-Side NIfTI & CSV Auditor + Round-Trip Export
+      // Tab 4 Client-Side NIfTI, DICOM & CSV Auditor + WebGPU 3D Volume + Round-Trip Export
       btnLoadSampleNifti: document.getElementById('btn-load-sample-nifti'),
+      btnLoadSampleDicom: document.getElementById('btn-load-sample-dicom'),
+      auditorComputeBadge: document.getElementById('auditor-compute-badge'),
       niftiDropzone: document.getElementById('nifti-dropzone'),
       niftiFileInput: document.getElementById('nifti-file-input'),
       auditorBvalFile: document.getElementById('auditor-bval-file'),
@@ -2886,6 +3149,9 @@
       ctrlAuditorSigma: document.getElementById('ctrl-auditor-sigma'),
       valAuditorSigma: document.getElementById('val-auditor-sigma'),
       btnRunSliceAudit: document.getElementById('btn-run-slice-audit'),
+      btnRunVolumeAudit: document.getElementById('btn-run-volume-audit'),
+      ctrlForceCpuAuditor: document.getElementById('ctrl-force-cpu-auditor'),
+      auditorTelemetryStrip: document.getElementById('auditor-telemetry-strip'),
       btnExportAuditCsv: document.getElementById('btn-export-audit-csv'),
       auditorRoiReadout: document.getElementById('auditor-roi-readout'),
       auditorNiftiExports: document.getElementById('auditor-nifti-exports'),
@@ -2921,6 +3187,7 @@
 
       // Python drawer, tooltips, QA Report & OSIPI Methods Dialogs
       pythonSnippetCode: document.getElementById('python-snippet-code'),
+      btnOpenPySandbox: document.getElementById('btn-open-py-sandbox'),
       copyPythonBtn: document.getElementById('btn-copy-python'),
       formulaPopover: document.getElementById('formula-popover'),
       formulaPopTitle: document.getElementById('formula-pop-title'),
@@ -2952,9 +3219,9 @@
     // ------------------------------------------------------------------------
     let worker = null;
     let workerActive = false;
-    const reqSeq = { cohort: 0, phantom: 0, abdiff: 0, optimize: 0, auditSlice: 0, activeSim: 0 };
-    const inFlight = { cohort: false, phantom: false, abdiff: false, optimize: false, auditSlice: false, activeSim: false };
-    const pendingPayload = { cohort: null, phantom: null, abdiff: null, optimize: null, auditSlice: null, activeSim: null };
+    const reqSeq = { cohort: 0, condDiag: 0, phantom: 0, abdiff: 0, optimize: 0, auditSlice: 0, auditVolume: 0, activeSim: 0 };
+    const inFlight = { cohort: false, condDiag: false, phantom: false, abdiff: false, optimize: false, auditSlice: false, auditVolume: false, activeSim: false };
+    const pendingPayload = { cohort: null, condDiag: null, phantom: null, abdiff: null, optimize: null, auditSlice: null, auditVolume: null, activeSim: null };
 
     function serializeParams(extra = {}) {
       return {
@@ -2989,7 +3256,38 @@
       };
     }
 
-    function dispatchCompute(type, payload) {
+    function dispatchCompute(type, payload, forceCpuDispatch = false) {
+      if (type === 'phantom' && !forceCpuDispatch && WebGPU && typeof WebGPU.canUseWebGPU === 'function' && WebGPU.canUseWebGPU() && typeof preparePhantomBatch === 'function') {
+        reqSeq.phantom += 1;
+        const myReq = reqSeq.phantom;
+        const tStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (els.phantomProgressWrap) {
+          els.phantomProgressWrap.hidden = false;
+          if (els.phantomProgress) els.phantomProgress.value = 35;
+          if (els.phantomProgressLabel) els.phantomProgressLabel.textContent = 'Running WebGPU IVIM shader…';
+        }
+        try {
+          const prep = preparePhantomBatch(payload);
+          WebGPU.fitVoxelBatch(prep.testSchedule, prep.fgSignals, prep.nFg, prep.estimator)
+            .then((gpuFits) => {
+              if (myReq !== reqSeq.phantom) return;
+              const ph = runPhantomExperiment({ ...payload, precomputedFits: gpuFits });
+              ph._backend = 'WebGPU';
+              ph._nVoxels = prep.nFg;
+              ph._kernelMs = gpuFits.elapsedMs;
+              ph._totalMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - tStart;
+              onPhantomComputed(ph);
+            })
+            .catch(() => {
+              syncComputeBadges();
+              dispatchCompute('phantom', payload, true);
+            });
+          return;
+        } catch (_) {
+          syncComputeBadges();
+        }
+      }
+
       reqSeq[type] += 1;
       const reqId = reqSeq[type];
 
@@ -3008,6 +3306,8 @@
         const result = runCohortExperiment(payload);
         const wallMap = computeIdentifiabilityWallMap(payload);
         onCohortComputed(result, wallMap, false);
+      } else if (type === 'condDiag' && typeof runConditionalDiagnostics === 'function') {
+        onCondDiagComputed(runConditionalDiagnostics(payload));
       } else if (type === 'phantom') {
         const result = runPhantomExperiment(payload);
         onPhantomComputed(result);
@@ -3020,6 +3320,8 @@
       } else if (type === 'auditSlice') {
         const result = auditClinicalSlice(payload);
         onAuditComputed(result);
+      } else if (type === 'auditVolume' && typeof auditClinicalVolume === 'function') {
+        onVolumeAuditComplete(auditClinicalVolume(payload));
       } else if (type === 'activeSim') {
         const result = runActiveAcquisitionSimulation(payload);
         onActiveSimComputed(result);
@@ -3045,12 +3347,16 @@
             }
             return;
           }
-          if (msg.type === 'auditProgress') {
-            if (msg.reqId === reqSeq.auditSlice && els.auditorProgress && els.auditorProgressWrap) {
+          if (msg.type === 'auditProgress' || msg.type === 'auditVolumeProgress') {
+            const matchId = msg.type === 'auditVolumeProgress' ? reqSeq.auditVolume : reqSeq.auditSlice;
+            if (msg.reqId === matchId && els.auditorProgress && els.auditorProgressWrap) {
               els.auditorProgressWrap.hidden = false;
               els.auditorProgress.value = msg.progress;
               if (els.auditorProgressLabel) {
-                els.auditorProgressLabel.textContent = `Auditing clinical slice (${msg.progress}%)…`;
+                els.auditorProgressLabel.textContent =
+                  msg.type === 'auditVolumeProgress'
+                    ? `Auditing full 3D volume (${msg.progress}%)…`
+                    : `Auditing clinical slice (${msg.progress}%)…`;
               }
             }
             return;
@@ -3058,10 +3364,12 @@
 
           const channelMap = {
             cohortResult: 'cohort',
+            condDiagResult: 'condDiag',
             phantomResult: 'phantom',
             abdiffResult: 'abdiff',
             optimizeResult: 'optimize',
             auditResult: 'auditSlice',
+            auditVolumeResult: 'auditVolume',
             activeSimResult: 'activeSim',
           };
           const ch = channelMap[msg.type];
@@ -3075,22 +3383,19 @@
             if (msg.reqId !== reqSeq[ch]) return;
 
             if (ch === 'cohort') onCohortComputed(msg.result, msg.wallMap, true);
+            else if (ch === 'condDiag') onCondDiagComputed(msg.result);
             else if (ch === 'phantom') onPhantomComputed(msg.result);
             else if (ch === 'abdiff') onABComputed(msg.result);
             else if (ch === 'optimize') onOptimizerComputed(msg.result);
             else if (ch === 'auditSlice') onAuditComputed(msg.result);
+            else if (ch === 'auditVolume') onVolumeAuditComplete(msg.result);
             else if (ch === 'activeSim') onActiveSimComputed(msg.result);
           }
         };
         worker.onerror = function () {
           workerActive = false;
           worker = null;
-          inFlight.cohort = false;
-          inFlight.phantom = false;
-          inFlight.abdiff = false;
-          inFlight.optimize = false;
-          inFlight.auditSlice = false;
-          inFlight.activeSim = false;
+          Object.keys(inFlight).forEach((k) => { inFlight[k] = false; });
           dispatchCompute('cohort', serializeParams());
         };
         workerActive = true;
@@ -3128,6 +3433,8 @@
       if (state.t2Mode !== 'fixed3') p.set('t2Mode', state.t2Mode);
       if (state.bayesOverlay) p.set('bayes', '1');
       if (!state.nfGuard) p.set('nfGuard', '0');
+      if (state.revDiagOpen) p.set('revDiag', '1');
+      if (state.routeMode !== 'plugin') p.set('routeMode', state.routeMode);
       if (state.theme === 'light') p.set('theme', 'light');
       if (state.rescan) p.set('rescan', '1');
       if (state.tier1Mask) p.set('tier1', '1');
@@ -3137,6 +3444,9 @@
       if (state.abstentionOn) p.set('abstain', '1');
       if (state.abstentionOn || state.abstentionCutoffCustom) {
         p.set('cutoff', String(state.abstentionCutoff));
+      }
+      if (typeof window !== 'undefined' && window.location && new URLSearchParams(window.location.search).get('tour') === '1') {
+        p.set('tour', '1');
       }
       return p;
     }
@@ -3265,6 +3575,19 @@
       document.querySelectorAll('.js-param-sym').forEach((el) => {
         el.textContent = PARAM_META[state.activeParam].symbol;
       });
+
+      if (els.toggleRevDiagBtn) {
+        els.toggleRevDiagBtn.setAttribute('aria-expanded', state.revDiagOpen ? 'true' : 'false');
+        els.toggleRevDiagBtn.classList.toggle('is-active', state.revDiagOpen);
+        els.toggleRevDiagBtn.textContent = `Continuous Coverage/Bias vs. True D* & Observable Routing: ${state.revDiagOpen ? 'ON' : 'OFF'}`;
+      }
+      if (els.revDiagPanel) els.revDiagPanel.hidden = !state.revDiagOpen;
+      els.routeModeBtns.forEach((btn) => {
+        const active = btn.getAttribute('data-route-mode') === state.routeMode;
+        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        btn.classList.toggle('is-active', active);
+      });
+      syncComputeBadges();
 
       // Scan-Rescan & Tab 2 Remediation / Abstention sync
       if (els.toggleRescanBtn) {
@@ -3558,10 +3881,66 @@
       }
     }
 
+    function syncComputeBadges() {
+      const st =
+        WebGPU && typeof WebGPU.getStatus === 'function'
+          ? WebGPU.getStatus()
+          : { activeBackend: 'cpu', badgeText: 'Compute: CPU Web Worker', forceCpu: false };
+      const isGpu = st.activeBackend === 'webgpu';
+      [els.phantomComputeBadge, els.auditorComputeBadge].forEach((b) => {
+        if (!b) return;
+        b.textContent = st.badgeText;
+        b.classList.toggle('is-webgpu', isGpu);
+        b.classList.toggle('is-cpu', !isGpu);
+        if (st.adapterLabel) b.title = `${st.adapterLabel} · ${st.reason}`;
+        else if (st.reason) b.title = st.reason;
+      });
+      if (els.ctrlForceCpuPhantom) els.ctrlForceCpuPhantom.checked = state.forceCpu;
+      if (els.ctrlForceCpuAuditor) els.ctrlForceCpuAuditor.checked = state.forceCpu;
+    }
+
+    function onCondDiagComputed(diag) {
+      if (!diag) return;
+      state.lastCondDiag = diag;
+      const mode = state.routeMode === 'observable' ? 'observable' : 'plugin';
+      const r = diag.routing || {};
+      if (els.revDiagStatus) {
+        els.revDiagStatus.textContent = `420 test voxels across 7 D* bins (${diag.elapsedMs.toFixed(0)} ms)`;
+      }
+      if (els.routeStatAcc) {
+        els.routeStatAcc.textContent =
+          mode === 'observable'
+            ? `Obs ${r.observableAccPct.toFixed(1)}% vs Plug-in ${r.pluginAccPct.toFixed(1)}%`
+            : `Plug-in ${r.pluginAccPct.toFixed(1)}% (Obs ${r.observableAccPct.toFixed(1)}%)`;
+      }
+      if (els.routeStatCov) {
+        const hiCov = mode === 'observable' ? r.highDsObservableCovPct : r.highDsPluginCovPct;
+        els.routeStatCov.textContent = `${hiCov.toFixed(1)}% (Plug ${r.highDsPluginCovPct.toFixed(1)}% · Obs ${r.highDsObservableCovPct.toFixed(1)}% · Naive ${r.highDsNaiveCovPct.toFixed(1)}%)`;
+      }
+      if (els.routeStatMisroute) {
+        els.routeStatMisroute.textContent =
+          `Plug-in ${r.railingMisroutePluginPct.toFixed(1)}% vs Obs ${r.railingMisrouteObservablePct.toFixed(1)}% (${r.railedHighCount} railed)`;
+      }
+      if (els.condCovMeta) {
+        els.condCovMeta.textContent = `Active routing: ${mode === 'observable' ? 'Observable-Signal Classifier' : 'Plug-in D̂*'}`;
+      }
+      if (state.revDiagOpen && state.activeTab === 'cohort') {
+        renderCondCoveragePanel(els.canvasCondCov, diag, mode);
+        renderCondBiasPanel(els.canvasCondBias, diag, mode);
+      }
+    }
+
     function onPhantomComputed(phantom) {
       state.lastPhantom = phantom;
       state.phantomDirty = false;
       if (els.phantomProgressWrap) els.phantomProgressWrap.hidden = true;
+      if (els.phantomComputeTelemetry) {
+        const backend = phantom._backend || (workerActive ? 'CPU Web Worker' : 'Main Thread');
+        const nVox = phantom._nVoxels || (phantom.summary && phantom.summary.regions ? phantom.summary.regions.parenchyma.count + phantom.summary.regions.rim.count + phantom.summary.regions.core.count : 0);
+        const ms = phantom._kernelMs !== undefined ? phantom._kernelMs : phantom.elapsedMs;
+        const vps = nVox > 0 && ms > 0 ? Math.round((nVox * 1000) / ms) : 0;
+        els.phantomComputeTelemetry.textContent = `${backend} · ${nVox} vox · ${ms.toFixed(1)} ms${vps ? ` (${vps.toLocaleString()} vox/s)` : ''}`;
+      }
 
       if (els.phantomRegionPills) {
         const reg = phantom.summary.regions;
@@ -3943,6 +4322,11 @@
       state.auditorRoiBox = null;
       state.auditorSliceMaps = {};
       if (els.auditorNiftiExports) els.auditorNiftiExports.hidden = true;
+      if (els.auditorTelemetryStrip) els.auditorTelemetryStrip.hidden = true;
+      if (els.btnRunVolumeAudit) {
+        els.btnRunVolumeAudit.disabled = false;
+        els.btnRunVolumeAudit.textContent = `Fit Full 3D Volume (${vol.header.nz || 1} slices)`;
+      }
       state.auditorZ = Math.floor((vol.header.nz || 1) / 2);
       state.auditorBIdx = 0;
 
@@ -3983,7 +4367,7 @@
         if (els.auditorProgressLabel) els.auditorProgressLabel.textContent = 'Auditing clinical slice ROI…';
       }
 
-      dispatchCompute('auditSlice', {
+      const slicePayload = {
         nx: state.auditorSlice.nx,
         ny: state.auditorSlice.ny,
         bValues: bCheck.bValues,
@@ -3993,7 +4377,144 @@
         estimator: state.estimator,
         smoothSigmaPx: state.auditorSigma,
         autoMask: !state.auditorCustomFgMask && state.auditorAutoMask,
-      });
+      };
+
+      if (WebGPU && typeof WebGPU.canUseWebGPU === 'function' && WebGPU.canUseWebGPU() && typeof prepareClinicalSliceBatch === 'function') {
+        reqSeq.auditSlice += 1;
+        const myReq = reqSeq.auditSlice;
+        const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (els.auditorProgressLabel) els.auditorProgressLabel.textContent = 'Running WebGPU IVIM slice audit…';
+        const prep = prepareClinicalSliceBatch(slicePayload);
+        WebGPU.fitVoxelBatch(prep.schedule, prep.normSignals, prep.nAudited, prep.estimator)
+          .then((gpuFits) => {
+            if (myReq !== reqSeq.auditSlice) return;
+            const audit = auditClinicalSlice({ ...slicePayload, _prepared: prep, precomputedFits: gpuFits });
+            const totalMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+            audit.elapsedMs = totalMs;
+            audit._backend = 'WebGPU';
+            audit._kernelMs = gpuFits.elapsedMs;
+            onAuditComputed(audit);
+          })
+          .catch(() => {
+            syncComputeBadges();
+            dispatchCompute('auditSlice', slicePayload);
+          });
+        return;
+      }
+
+      dispatchCompute('auditSlice', slicePayload);
+    }
+
+    function onVolumeAuditComplete(volRes) {
+      if (!volRes || !Array.isArray(volRes.sliceAudits)) return;
+      for (let z = 0; z < volRes.sliceAudits.length; z++) {
+        state.auditorSliceMaps[z] = volRes.sliceAudits[z];
+      }
+      const curAudit = state.auditorSliceMaps[state.auditorZ] || volRes.sliceAudits[0];
+      if (curAudit) {
+        curAudit._backend = volRes.backend;
+        onAuditComputed(curAudit);
+      }
+      if (els.auditorTelemetryStrip) {
+        els.auditorTelemetryStrip.hidden = false;
+        const vps = Math.round(volRes.voxelsPerSec || ((volRes.totalVoxelsFitted * 1000) / Math.max(volRes.elapsedMs, 0.1)));
+        els.auditorTelemetryStrip.textContent = `Full 3D Volume Complete · Backend: ${volRes.backend} · ${volRes.nz} slices · ${volRes.totalVoxelsFitted.toLocaleString()} voxels fitted · ${volRes.elapsedMs.toFixed(1)} ms (${vps.toLocaleString()} vox/s) — 3D .nii.gz maps ready`;
+      }
+    }
+
+    async function runFullVolumeAudit() {
+      if (!state.auditorVolume || !NIfTI) return;
+      const bCheck = parseAndValidateAuditorBValues();
+      if (!bCheck.ok) return;
+
+      const vol = state.auditorVolume;
+      const nz = Math.max(1, vol.header.nz | 0);
+      const nb = bCheck.bValues.length;
+      if (els.auditorProgressWrap) {
+        els.auditorProgressWrap.hidden = false;
+        if (els.auditorProgress) els.auditorProgress.value = 10;
+        if (els.auditorProgressLabel) els.auditorProgressLabel.textContent = `Auditing full 3D volume (${nz} slices)…`;
+      }
+
+      const cpuPayload = {
+        nx: vol.header.nx,
+        ny: vol.header.ny,
+        nz,
+        nb,
+        volumeData: vol.data,
+        bValues: bCheck.bValues,
+        estimator: state.estimator,
+        smoothSigmaPx: state.auditorSigma,
+        autoMask: !state.auditorCustomFgMask && state.auditorAutoMask,
+        roiBox: state.auditorRoiBox,
+        customFgMask: state.auditorCustomFgMask,
+      };
+
+      if (WebGPU && typeof WebGPU.canUseWebGPU === 'function' && WebGPU.canUseWebGPU() && typeof prepareClinicalSliceBatch === 'function') {
+        try {
+          const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const preps = new Array(nz);
+          let totalVoxels = 0;
+          for (let z = 0; z < nz; z++) {
+            const sl = NIfTI.extractSliceSignals(vol, z);
+            const fgMask = state.auditorCustomFgMask || computeSliceAutoMask(sl);
+            preps[z] = prepareClinicalSliceBatch({
+              nx: sl.nx,
+              ny: sl.ny,
+              bValues: bCheck.bValues,
+              sliceSignals: sl.sliceSignals,
+              fgMask,
+              roiBox: state.auditorRoiBox,
+              estimator: state.estimator,
+              smoothSigmaPx: state.auditorSigma,
+              autoMask: !state.auditorCustomFgMask && state.auditorAutoMask,
+            });
+            totalVoxels += preps[z].nAudited;
+          }
+
+          const allSignals = new Float32Array(totalVoxels * nb);
+          let off = 0;
+          for (let z = 0; z < nz; z++) {
+            allSignals.set(preps[z].normSignals, off * nb);
+            off += preps[z].nAudited;
+          }
+
+          const sched = preps[0].schedule;
+          const gpuFits = await WebGPU.fitVoxelBatch(sched, allSignals, totalVoxels, state.estimator);
+          const sliceAudits = new Array(nz);
+          let curOff = 0;
+          for (let z = 0; z < nz; z++) {
+            const cnt = preps[z].nAudited;
+            const end = curOff + cnt;
+            sliceAudits[z] = auditClinicalSlice({
+              _prepared: preps[z],
+              precomputedFits: {
+                D: gpuFits.D.subarray(curOff, end),
+                Ds: gpuFits.Ds.subarray(curOff, end),
+                f: gpuFits.f.subarray(curOff, end),
+                sigmaHat: gpuFits.sigmaHat.subarray(curOff, end),
+                railedLo: gpuFits.railedLo.subarray(curOff, end),
+                railedHi: gpuFits.railedHi.subarray(curOff, end),
+              },
+            });
+            curOff = end;
+          }
+          const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+          onVolumeAuditComplete({
+            backend: `WebGPU (shader ${gpuFits.elapsedMs.toFixed(1)} ms)`,
+            nz,
+            totalVoxelsFitted: totalVoxels,
+            elapsedMs,
+            voxelsPerSec: elapsedMs > 0 ? (1000.0 * totalVoxels) / elapsedMs : 0,
+            sliceAudits,
+          });
+          return;
+        } catch (_) {
+          syncComputeBadges();
+        }
+      }
+
+      dispatchCompute('auditVolume', cpuPayload);
     }
 
     function updateAuditorInspector() {
@@ -4044,8 +4565,16 @@
       if (els.btnExportAuditCsv) els.btnExportAuditCsv.disabled = false;
       if (els.auditorNiftiExports) els.auditorNiftiExports.hidden = false;
 
+      const s = audit.summary;
+      const backend = audit._backend || (workerActive ? 'CPU Web Worker' : 'Main Thread');
+      if (els.auditorTelemetryStrip) {
+        els.auditorTelemetryStrip.hidden = false;
+        const vps = Math.round((s.nAudited * 1000) / Math.max(audit.elapsedMs || 1, 0.1));
+        const shaderTag = audit._kernelMs !== undefined ? ` · GPU kernel ${audit._kernelMs.toFixed(1)} ms` : '';
+        els.auditorTelemetryStrip.textContent = `Slice Z=${state.auditorZ + 1} · Backend: ${backend}${shaderTag} · ${s.nAudited.toLocaleString()} voxels · ${audit.elapsedMs.toFixed(1)} ms (${vps.toLocaleString()} vox/s)`;
+      }
+
       if (els.auditorTierBanner) {
-        const s = audit.summary;
         els.auditorTierBanner.hidden = false;
         els.auditorTierBanner.className = `auditor-tier-banner tier-${s.tierLevel}`;
         const t1Str = s.tier1Medians.Ds_e3 !== null ? s.tier1Medians.Ds_e3.toFixed(1) : 'Suppressed';
@@ -4055,7 +4584,6 @@
         ].join('');
       }
 
-      // Snap selected pixel to first audited interior/foreground pixel if needed
       const curIdx = state.auditorRow * audit.nx + state.auditorCol;
       if (!audit.auditedMask[curIdx]) {
         for (let r = 0; r < audit.ny; r++) {
@@ -4284,6 +4812,9 @@
     function renderActiveTabCanvases() {
       if (state.activeTab === 'cohort') {
         renderCohortCanvases();
+        if (state.revDiagOpen && state.lastCondDiag) {
+          onCondDiagComputed(state.lastCondDiag);
+        }
       } else if (state.activeTab === 'phantom') {
         renderPhantomTab();
       } else if (state.activeTab === 'abdiff') {
@@ -4294,6 +4825,8 @@
         renderAuditorMaps();
       } else if (state.activeTab === 'active') {
         renderActiveSimTab();
+      } else if (state.activeTab === 'python' && typeof window !== 'undefined' && typeof window.__PYODIDE_SANDBOX_RESIZE__ === 'function') {
+        window.__PYODIDE_SANDBOX_RESIZE__();
       }
     }
 
@@ -4301,6 +4834,9 @@
       syncControlsFromState();
       syncUrlQuery();
       dispatchCompute('cohort', serializeParams());
+      if (state.revDiagOpen) {
+        dispatchCompute('condDiag', serializeParams());
+      }
       state.phantomDirty = true;
       state.activeSimDirty = true;
       if (state.activeTab === 'phantom' || options.forcePhantom) {
@@ -4485,7 +5021,7 @@
 
     // Workbench Tabs
     function switchTab(nextTab) {
-      if (!['cohort', 'phantom', 'abdiff', 'auditor', 'active'].includes(nextTab)) return;
+      if (!['cohort', 'phantom', 'abdiff', 'auditor', 'active', 'python'].includes(nextTab)) return;
       if (nextTab !== 'active') stopActiveAutoPlay();
       state.activeTab = nextTab;
       syncControlsFromState();
@@ -4514,6 +5050,10 @@
           dispatchCompute('activeSim', serializeParams());
         } else {
           requestAnimationFrame(renderActiveSimTab);
+        }
+      } else if (nextTab === 'python') {
+        if (typeof window !== 'undefined' && typeof window.__PYODIDE_SANDBOX_ON_TAB__ === 'function') {
+          window.__PYODIDE_SANDBOX_ON_TAB__();
         }
       } else {
         requestAnimationFrame(renderCohortCanvases);
@@ -5179,6 +5719,9 @@
       const bvalFile = arr.find((f) => /\.bvals?$/i.test(f.name));
       const csvFile = arr.find((f) => /\.csv$/i.test(f.name));
       const niiFile = arr.find((f) => /\.nii(\.gz)?$/i.test(f.name) || /\.gz$/i.test(f.name));
+      const candidateDcmFiles = arr.filter(
+        (f) => /\.(dcm|dicom)$/i.test(f.name) || (!/\.nii(\.gz)?$/i.test(f.name) && !/\.gz$/i.test(f.name) && !/\.bvals?$/i.test(f.name) && !/\.csv$/i.test(f.name) && !/\.txt$/i.test(f.name))
+      );
       let bValsFromFile = null;
 
       try {
@@ -5200,6 +5743,30 @@
             }
           }
           loadClinicalVolume(vol, niiFile.name, isGz, null, bValsFromFile);
+        } else if (candidateDcmFiles.length && NIfTI.parseDICOMPart10 && NIfTI.assembleDICOMSeriesTo4DVolume) {
+          const parsedSlices = [];
+          for (let i = 0; i < candidateDcmFiles.length; i++) {
+            const buf = await candidateDcmFiles[i].arrayBuffer();
+            if (NIfTI.isDICOMBuffer(buf) || /\.(dcm|dicom)$/i.test(candidateDcmFiles[i].name)) {
+              parsedSlices.push(NIfTI.parseDICOMPart10(buf));
+            }
+          }
+          if (!parsedSlices.length) {
+            throw new Error('Selected files were neither NIfTI (.nii/.nii.gz), DICOM Part 10 (.dcm), nor CSV.');
+          }
+          const assembled = NIfTI.assembleDICOMSeriesTo4DVolume(parsedSlices);
+          const ovB = bValsFromFile || (assembled.hasExtractedBValues ? assembled.bValues : null);
+          if (!ovB && assembled.volume.header.nb !== state.auditorBValues.length && els.auditorBvalError) {
+            els.auditorBvalError.textContent = `Assembled DICOM series has ${assembled.volume.header.nb} b-values; enter comma-separated b-values or load a .bval file.`;
+            els.auditorBvalError.hidden = false;
+          }
+          loadClinicalVolume(
+            assembled.volume,
+            `${parsedSlices.length} DICOM slices (${assembled.seriesDescription || 'MR'})`,
+            false,
+            null,
+            ovB
+          );
         } else if (csvFile) {
           const bCheck = parseAndValidateAuditorBValues();
           if (!bCheck.ok) return;
@@ -5224,6 +5791,28 @@
         } catch (err) {
           if (els.auditorMetaStatus) {
             els.auditorMetaStatus.textContent = `Sample build error: ${err && err.message ? err.message : String(err)}`;
+          }
+        }
+      });
+    }
+
+    if (els.btnLoadSampleDicom) {
+      els.btnLoadSampleDicom.addEventListener('click', () => {
+        if (!NIfTI || !NIfTI.buildSyntheticSampleDICOMSeries) return;
+        try {
+          const dcm = NIfTI.buildSyntheticSampleDICOMSeries(20260618);
+          const parsed = dcm.buffers.map((b) => NIfTI.parseDICOMPart10(b));
+          const assembled = NIfTI.assembleDICOMSeriesTo4DVolume(parsed);
+          loadClinicalVolume(
+            assembled.volume,
+            `synthetic_abdominal_3d_${dcm.buffers.length}slices.dcm`,
+            false,
+            null,
+            assembled.hasExtractedBValues ? assembled.bValues : dcm.bValues
+          );
+        } catch (err) {
+          if (els.auditorMetaStatus) {
+            els.auditorMetaStatus.textContent = `Sample DICOM error: ${err && err.message ? err.message : String(err)}`;
           }
         }
       });
@@ -5299,6 +5888,11 @@
     }
     if (els.btnRunSliceAudit) {
       els.btnRunSliceAudit.addEventListener('click', runSliceAudit);
+    }
+    if (els.btnRunVolumeAudit) {
+      els.btnRunVolumeAudit.addEventListener('click', () => {
+        if (typeof runFullVolumeAudit === 'function') runFullVolumeAudit();
+      });
     }
     if (els.btnExportAuditCsv) {
       els.btnExportAuditCsv.addEventListener('click', () => {
@@ -5444,6 +6038,8 @@
       caterpillar: () => [els.canvasCat, `Naive vs. Conformal Intervals (${PARAM_META[state.activeParam].symbol})`, 'ivim_caterpillar.png'],
       wallmap: () => [els.canvasWall, '2D Identifiability Wall Map CRLB(D*) / D*', 'ivim_wall_map.png'],
       blandAltman: () => [els.canvasBlandAltman, `Scan–Rescan Bland–Altman Repeatability (${PARAM_META[state.activeParam].symbol})`, 'ivim_bland_altman.png'],
+      condCov: () => [els.canvasCondCov, `Conditional Coverage Curve vs. True D* (${state.routeMode} routing)`, 'ivim_conditional_coverage.png'],
+      condBias: () => [els.canvasCondBias, 'Signed Bias E[D̂* − D*] & Directional Miss Split', 'ivim_conditional_bias.png'],
       pmTrue: () => [els.canvasPmTrue, `Phantom Ground Truth (${PARAM_META[state.activeParam].symbol})`, 'phantom_truth.png'],
       pmFit: () => [els.canvasPmFit, `Phantom Fitted Estimate (${PARAM_META[state.activeParam].symbol})`, 'phantom_fit.png'],
       pmWidth: () => [els.canvasPmWidth, `Phantom Conformal Width (${PARAM_META[state.activeParam].symbol})`, 'phantom_width.png'],
@@ -5483,6 +6079,48 @@
       });
     }
 
+    // ── v8 Conditional Diagnostics, Observable Routing, Force CPU & Python Sandbox ──
+    if (els.toggleRevDiagBtn) {
+      els.toggleRevDiagBtn.addEventListener('click', () => {
+        state.revDiagOpen = !state.revDiagOpen;
+        syncControlsFromState();
+        syncUrlQuery();
+        if (state.revDiagOpen) {
+          dispatchCompute('condDiag', serializeParams());
+        }
+      });
+    }
+
+    els.routeModeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextMode = btn.getAttribute('data-route-mode') === 'observable' ? 'observable' : 'plugin';
+        state.routeMode = nextMode;
+        syncControlsFromState();
+        syncUrlQuery();
+        if (state.lastCondDiag) {
+          onCondDiagComputed(state.lastCondDiag);
+        } else if (state.revDiagOpen) {
+          dispatchCompute('condDiag', serializeParams());
+        }
+      });
+    });
+
+    const onForceCpuToggle = (checked) => {
+      state.forceCpu = Boolean(checked);
+      if (WebGPU && typeof WebGPU.setForceCpu === 'function') WebGPU.setForceCpu(state.forceCpu);
+      syncComputeBadges();
+    };
+    if (els.ctrlForceCpuPhantom) {
+      els.ctrlForceCpuPhantom.addEventListener('change', () => onForceCpuToggle(els.ctrlForceCpuPhantom.checked));
+    }
+    if (els.ctrlForceCpuAuditor) {
+      els.ctrlForceCpuAuditor.addEventListener('change', () => onForceCpuToggle(els.ctrlForceCpuAuditor.checked));
+    }
+
+    if (els.btnOpenPySandbox) {
+      els.btnOpenPySandbox.addEventListener('click', () => switchTab('python'));
+    }
+
     // ── v5 Left Controls: Multi-Echo T2 Mode, CRLB Noise Model, Batch Size N_test, Bayes CI ──
     els.t2ModeBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -5515,7 +6153,7 @@
       });
     }
 
-    // ── v5 Tab 4 Round-Trip NIfTI-1 (.nii.gz) Exports ──────────────────────
+    // ── v5/v8 Tab 4 Round-Trip NIfTI-1 (.nii.gz) Exports ───────────────────
     async function exportAuditedNiftiMap(mapKind) {
       if (!state.auditorVolume || !state.lastAudit || !NIfTI || !NIfTI.encodeNifti1Float32Gzip) return;
       const hdr = state.auditorVolume.header;
@@ -5526,10 +6164,10 @@
       const outVol = new Float32Array(slicePix * nz);
 
       const metaMap = {
-        d: { file: 'D_map', desc: 'IVIM UQ v5 D map (mm2/s)' },
-        ds: { file: 'Dstar_map', desc: 'IVIM UQ v5 Dstar map (mm2/s)' },
-        f: { file: 'f_map', desc: 'IVIM UQ v5 Perfusion fraction f' },
-        rail: { file: 'railing_mask', desc: 'IVIM UQ v5 Bound-railing mask (1=railed, 0=interior)' },
+        d: { file: 'D_map', desc: 'Medical Physics UQ v8 D map (mm2/s)' },
+        ds: { file: 'Dstar_map', desc: 'Medical Physics UQ v8 Dstar map (mm2/s)' },
+        f: { file: 'f_map', desc: 'Medical Physics UQ v8 Perfusion fraction f' },
+        rail: { file: 'railing_mask', desc: 'Medical Physics UQ v8 Bound-railing mask (1=railed, 0=interior)' },
       }[mapKind];
       if (!metaMap) return;
 
@@ -5665,10 +6303,103 @@
         syncUrlQuery();
         applyTheme(state.theme);
       };
+      window.__IVIM_DEMO_API__ = {
+        getStateSnapshot: () => ({
+          activeTab: state.activeTab,
+          activeParam: state.activeParam,
+          tissuePreset: state.tissuePreset,
+          scheduleId: state.scheduleId,
+          customBText: state.customBText,
+          customTEText: state.customTEText,
+          snr: state.snr,
+          D_e3: state.D_e3,
+          Ds_e3: state.Ds_e3,
+          f: state.f,
+          t2t: state.t2t,
+          t2p: state.t2p,
+          coverage: state.coverage,
+          estimator: state.estimator,
+          crlbMode: state.crlbMode,
+          t2Mode: state.t2Mode,
+          reality: state.reality,
+          shift: state.shift,
+          nTestBatch: state.nTestBatch,
+          conformalMode: state.conformalMode,
+          bayesOverlay: state.bayesOverlay,
+          nfGuard: state.nfGuard,
+          activeScenario: state.activeScenario,
+          revDiagOpen: state.revDiagOpen,
+          routeMode: state.routeMode,
+          abstentionOn: state.abstentionOn,
+          abstentionCutoff: state.abstentionCutoff,
+          tier1Mask: state.tier1Mask,
+          phantomSigma: state.phantomSigma,
+        }),
+        restoreStateSnapshot: (snap) => {
+          if (!snap) return;
+          Object.assign(state, snap);
+          refreshAll({ forcePhantom: state.activeTab === 'phantom' });
+          switchTab(state.activeTab || 'cohort');
+        },
+        applyTourPatch: (patch = {}) => {
+          const nextTab = patch.activeTab;
+          const rest = { ...patch };
+          delete rest.activeTab;
+          Object.assign(state, rest);
+          if (state.scheduleId === 'custom') validateAndApplyCustomSchedule(false, state.customBText, state.customTEText);
+          refreshAll({
+            forcePhantom: nextTab === 'phantom' || state.activeTab === 'phantom',
+            forceAB: nextTab === 'abdiff' || state.activeTab === 'abdiff',
+            forceActive: nextTab === 'active' || state.activeTab === 'active',
+          });
+          if (nextTab && nextTab !== state.activeTab) {
+            switchTab(nextTab);
+          }
+        },
+        switchTab,
+        getPythonBridgeState: () => {
+          const sched = resolveSchedule(serializeParams());
+          const res = state.lastResult;
+          return {
+            scheduleId: sched.id,
+            scheduleLabel: sched.label,
+            b_values: Array.from(sched.b || []),
+            te_values: sched.te ? Array.from(sched.te) : null,
+            is_2d: Boolean(sched.is2D),
+            snr: state.snr,
+            coverage: state.coverage,
+            alpha: Number((1.0 - state.coverage).toFixed(4)),
+            estimator: state.estimator,
+            reality: state.reality,
+            shift: state.shift,
+            route_mode: state.routeMode,
+            true_params: {
+              D_e3: state.D_e3,
+              Dstar_e3: state.Ds_e3,
+              f: state.f,
+            },
+            cohort: res && Array.isArray(res.testResults)
+              ? {
+                  D_hat_e3: res.testResults.map((t) => t.DHat * 1e3),
+                  Dstar_hat_e3: res.testResults.map((t) => t.DsHat * 1e3),
+                  f_hat: res.testResults.map((t) => t.fHat),
+                  railed: res.testResults.map((t) => Boolean(t.railed)),
+                  naive_cov_pct: res.paramSummaries.Ds.naiveCoveragePct,
+                  conformal_cov_pct: res.paramSummaries.Ds.constant.coveragePct,
+                }
+              : null,
+          };
+        },
+      };
     }
 
-    // Boot Web Worker, PWA Service Worker & initial state
+    // Boot Web Worker, WebGPU Probe, PWA Service Worker & initial state
     initWorker();
+    if (WebGPU && typeof WebGPU.probe === 'function') {
+      WebGPU.probe().then(() => {
+        if (typeof syncComputeBadges === 'function') syncComputeBadges();
+      }).catch(() => {});
+    }
     if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && typeof window !== 'undefined' && /^https?:$/i.test(window.location.protocol)) {
       navigator.serviceWorker
         .register('./sw.js')
@@ -5681,6 +6412,9 @@
     applyTheme(state.theme);
     if (state.scheduleId === 'custom') validateAndApplyCustomSchedule(false, state.customBText, state.customTEText);
     refreshAll();
+    if (state.activeTab === 'python' && typeof window !== 'undefined' && typeof window.__PYODIDE_SANDBOX_ON_TAB__ === 'function') {
+      setTimeout(() => window.__PYODIDE_SANDBOX_ON_TAB__(), 0);
+    }
   }
 
   if (typeof document !== 'undefined') {
@@ -5724,12 +6458,18 @@
     PHANTOM_REGION_NAMES,
     medianOf,
     smoothSlice2DGaussian,
+    preparePhantomBatch,
     runPhantomExperiment,
     computeAbstentionMetrics,
     computeDecisionCurveAnalysis,
     ACTIVE_CANDIDATE_B,
     runActiveAcquisitionSimulation,
+    prepareClinicalSliceBatch,
     auditClinicalSlice,
+    auditClinicalVolume,
+    CONDITIONAL_DSTAR_BINS_E3,
+    extractObservableRoutingFeatures,
+    runConditionalDiagnostics,
     runABProtocolComparison,
     optimizeBScheduleDOptimal,
     parseAndFitUserVoxel,

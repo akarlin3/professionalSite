@@ -1,8 +1,8 @@
 /* ============================================================================
- * qMRI UQ Explorer v6 — Offline Cache-First Service Worker
- * Zero external CDN calls · Pre-caches static workbench assets
+ * Medical Physics UQ Explorer v8 — Offline Cache-First Service Worker
+ * Zero upfront CDN calls · Pre-caches static workbench assets
  * ============================================================================ */
-const CACHE_NAME = 'qmri-uq-v6-1';
+const CACHE_NAME = 'medphys-uq-v8';
 const ASSETS = [
   './',
   './index.html',
@@ -11,8 +11,11 @@ const ASSETS = [
   './qr_svg.js',
   './ivim_worker.js',
   './qmri_worker.js',
+  './webgpu_ivim.js',
   './ivim_explorer.js',
   './qmri_suite.js',
+  './story_mode.js',
+  './pyodide_sandbox.js',
   './manifest.json',
   './icon.svg',
 ];

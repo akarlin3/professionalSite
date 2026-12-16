@@ -22,7 +22,9 @@
     let latestABId = 0;
     let latestOptId = 0;
     let latestAuditId = 0;
+    let latestVolumeId = 0;
     let latestActiveId = 0;
+    let latestCondDiagId = 0;
 
     self.onmessage = function (ev) {
       const msg = ev && ev.data ? ev.data : {};
@@ -35,6 +37,12 @@
           if ((reqId || 0) < latestCohortId) return;
           const wallMap = api.computeIdentifiabilityWallMap(payload || {});
           self.postMessage({ type: 'cohortResult', reqId, result, wallMap });
+        } else if (type === 'condDiag') {
+          latestCondDiagId = Math.max(latestCondDiagId, reqId || 0);
+          if ((reqId || 0) < latestCondDiagId) return;
+          const result = api.runConditionalDiagnostics(payload || {});
+          if ((reqId || 0) < latestCondDiagId) return;
+          self.postMessage({ type: 'condDiagResult', reqId, result });
         } else if (type === 'phantom') {
           latestPhantomId = Math.max(latestPhantomId, reqId || 0);
           if ((reqId || 0) < latestPhantomId) return;
@@ -67,6 +75,16 @@
           });
           if ((reqId || 0) < latestAuditId) return;
           self.postMessage({ type: 'auditResult', reqId, result });
+        } else if (type === 'auditVolume') {
+          latestVolumeId = Math.max(latestVolumeId, reqId || 0);
+          if ((reqId || 0) < latestVolumeId) return;
+          const result = api.auditClinicalVolume(payload || {}, (pct) => {
+            if ((reqId || 0) >= latestVolumeId) {
+              self.postMessage({ type: 'auditVolumeProgress', reqId, progress: pct });
+            }
+          });
+          if ((reqId || 0) < latestVolumeId) return;
+          self.postMessage({ type: 'auditVolumeResult', reqId, result });
         } else if (type === 'activeSim') {
           latestActiveId = Math.max(latestActiveId, reqId || 0);
           if ((reqId || 0) < latestActiveId) return;
@@ -2786,30 +2804,20 @@
     return { smoothed: out, snrBoost };
   }
 
-  function runPhantomExperiment(params = {}, onProgress = null) {
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  function buildPhantomSignalCube(params = {}) {
     const schedule = resolveSchedule(params);
     const snr = clamp(Number(params.snr) || 30, 10, 100);
     const baseD_e3 = clamp(Number(params.D_e3) || 1.1, 0.4, 2.5);
     const baseDs_e3 = clamp(Number(params.Ds_e3) || 45, 5, 100);
     const baseF = clamp(Number(params.f) || 0.20, 0.03, 0.45);
-    const targetCoverage = [0.80, 0.90, 0.95].includes(Number(params.coverage))
-      ? Number(params.coverage)
-      : 0.90;
     const estimator = ['nlls', 'segmented', 'map'].includes(params.estimator) ? params.estimator : 'nlls';
     const shift = ['none', 'snr_drop', 'drop_low_b', 'perfusion_drift'].includes(params.shift)
       ? params.shift
       : 'none';
     const reality = ['biexp', 'triexp', 'kurtosis'].includes(params.reality) ? params.reality : 'biexp';
-    const conformalMode = ['adaptive', 'iw'].includes(params.conformalMode) ? params.conformalMode : 'constant';
-    const crlbMode = params.crlbMode === 'rician' ? 'rician' : 'gaussian';
-    const t2Mode = params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3';
-    const crlbOptsCal = { crlbMode, t2Mode };
-    const crlbOptsTest = { crlbMode, t2Mode: params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3' };
     const smoothSigmaPx = clamp(Number(params.smoothSigmaPx) || 0.0, 0.0, 2.0);
     const wholeRoiAverage = Boolean(params.wholeRoiAverage);
     const seed = ((Number(params.seed) >>> 0) || 20260613) + 911;
-    const zVal = zQuantileForCoverage(targetCoverage);
 
     const N = PHANTOM_SIZE;
     const nPixels = N * N;
@@ -2865,7 +2873,6 @@
       forwardSched = { ...schedule, wt: driftedWt };
     }
 
-    // Generate raw noisy 2D slice signals first (for Tier 2 pre-fit curation)
     for (let k = 0; k < nFg; k++) {
       const idx = fgPixels[k];
       let vD = trueD[idx];
@@ -2890,7 +2897,6 @@
       }
     }
 
-    // Tier 2 Pre-Fit Spatial Denoising: Whole-ROI Averaging OR 2D Normalized Gaussian
     let fitCube = rawCube;
     let calSnrBoost = 1.0;
     if (wholeRoiAverage) {
@@ -2925,6 +2931,97 @@
       fitCube = smRes.smoothed;
       calSnrBoost = smRes.snrBoost;
     }
+
+    const fgSignals = new Float32Array(nFg * nMeasTest);
+    for (let k = 0; k < nFg; k++) {
+      const idx = fgPixels[k];
+      const srcOff = idx * nMeasTest;
+      const dstOff = k * nMeasTest;
+      for (let m = 0; m < nMeasTest; m++) {
+        fgSignals[dstOff + m] = fitCube[srcOff + m];
+      }
+    }
+
+    return {
+      N,
+      nPixels,
+      schedule,
+      testSchedule,
+      nMeasTest,
+      estimator,
+      snr,
+      reality,
+      shift,
+      seed,
+      smoothSigmaPx,
+      wholeRoiAverage,
+      calSnrBoost,
+      regionMask,
+      trueD,
+      trueDs,
+      trueF,
+      fgPixels,
+      fgIndexByPixel,
+      nFg,
+      truthTestD,
+      truthTestDs,
+      truthTestF,
+      fitCube,
+      fgSignals,
+    };
+  }
+
+  function preparePhantomBatch(params = {}) {
+    const cube = buildPhantomSignalCube(params);
+    return {
+      schedule: cube.schedule,
+      testSchedule: cube.testSchedule,
+      estimator: cube.estimator,
+      nFg: cube.nFg,
+      nMeasTest: cube.nMeasTest,
+      fgSignals: cube.fgSignals,
+    };
+  }
+
+  function runPhantomExperiment(params = {}, onProgress = null) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const cube = buildPhantomSignalCube(params);
+    const {
+      N,
+      nPixels,
+      schedule,
+      testSchedule,
+      nMeasTest,
+      estimator,
+      snr,
+      reality,
+      seed,
+      calSnrBoost,
+      regionMask,
+      trueD,
+      trueDs,
+      trueF,
+      fgPixels,
+      fgIndexByPixel,
+      nFg,
+      truthTestD,
+      truthTestDs,
+      truthTestF,
+      fitCube,
+    } = cube;
+
+    const targetCoverage = [0.80, 0.90, 0.95].includes(Number(params.coverage))
+      ? Number(params.coverage)
+      : 0.90;
+    const conformalMode = ['adaptive', 'iw'].includes(params.conformalMode) ? params.conformalMode : 'constant';
+    const crlbMode = params.crlbMode === 'rician' ? 'rician' : 'gaussian';
+    const t2Mode = params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3';
+    const crlbOptsCal = { crlbMode, t2Mode };
+    const crlbOptsTest = { crlbMode, t2Mode: params.t2Mode === 'joint5' && schedule.is2D ? 'joint5' : 'fixed3' };
+    const zVal = zQuantileForCoverage(targetCoverage);
+    const precomputed = params.precomputedFits && params.precomputedFits.Ds && params.precomputedFits.Ds.length === nFg
+      ? params.precomputedFits
+      : null;
 
     // Held-out calibration cohort matching pre-fit SNR regime
     const nCal = 150;
@@ -3044,7 +3141,28 @@
         noisySignals[k * nMeasTest + m] = val;
       }
 
-      const fit = fitVoxel(testSchedule, yBuf, estimator);
+      const fit = precomputed
+        ? (() => {
+            const dV = precomputed.D[k];
+            const dsV = precomputed.Ds[k];
+            const fV = precomputed.f[k];
+            const rLo = Boolean(precomputed.railedLo ? precomputed.railedLo[k] : dsV <= BOUNDS.DS_MIN + 0.05e-3);
+            const rHi = Boolean(precomputed.railedHi ? precomputed.railedHi[k] : dsV >= BOUNDS.DS_MAX - 0.5e-3);
+            return {
+              D: dV,
+              Ds: dsV,
+              f: fV,
+              sigmaHat: precomputed.sigmaHat ? precomputed.sigmaHat[k] : 0.03,
+              railedLo: rLo,
+              railedHi: rHi,
+              railed: rLo || rHi,
+              railedFLo: fV <= BOUNDS.F_MIN + 0.002,
+              railedFHi: fV >= BOUNDS.F_MAX - 0.005,
+              railedDLo: dV <= BOUNDS.D_MIN + 0.02e-3,
+              railedDHi: dV >= BOUNDS.D_MAX - 0.05e-3,
+            };
+          })()
+        : fitVoxel(testSchedule, yBuf, estimator);
       const lc = computeFisherCRLB(testSchedule, fit.D, fit.Ds, fit.f, fit.sigmaHat, crlbOptsTest);
       const seLocal = {
         Ds: Number.isFinite(lc.Ds) ? Math.min(lc.Ds, BOUNDS.DS_MAX - BOUNDS.DS_MIN) : BOUNDS.DS_MAX - BOUNDS.DS_MIN,
@@ -3730,14 +3848,13 @@
     };
   }
 
-  function auditClinicalSlice(payload = {}, onProgress = null) {
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  function prepareClinicalSliceBatch(payload = {}) {
     const nx = Math.max(1, payload.nx | 0);
     const ny = Math.max(1, payload.ny | 0);
     const nPix = nx * ny;
     const bValues = Array.isArray(payload.bValues) ? payload.bValues.map(Number) : Array.from(OSIPI_B);
     const nb = bValues.length;
-    const sliceSignals = payload.sliceSignals; // Float32Array length nPix * nb
+    const sliceSignals = payload.sliceSignals;
     const estimator = ['nlls', 'segmented', 'map'].includes(payload.estimator) ? payload.estimator : 'nlls';
     const smoothSigmaPx = clamp(Number(payload.smoothSigmaPx) || 0, 0, 2.0);
     const autoMask = payload.autoMask !== false;
@@ -3749,7 +3866,6 @@
     const schedule = build1DSchedule('clinical_audit', 'Clinical Audit Slice', 'Audit', bValues);
     const minBIdx = bValues.indexOf(Math.min(...bValues));
 
-    // Determine foreground mask via percentile / noise-floor threshold if not provided
     const fgMask = new Uint8Array(nPix);
     if (payload.fgMask && payload.fgMask.length === nPix) {
       fgMask.set(payload.fgMask);
@@ -3784,14 +3900,6 @@
         ? smoothSlice2DGaussian(nx, ny, nb, sliceSignals, fgMask, smoothSigmaPx).smoothed
         : sliceSignals;
 
-    const auditedMask = new Uint8Array(nPix);
-    const s0Map = new Float32Array(nPix);
-    const dMap = new Float32Array(nPix);
-    const fMap = new Float32Array(nPix);
-    const dsMap = new Float32Array(nPix);
-    const railedMap = new Int8Array(nPix);
-    const sigmaHatMap = new Float32Array(nPix);
-
     const targets = [];
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) {
@@ -3802,6 +3910,69 @@
 
     const nAudited = targets.length;
     const normSignals = new Float32Array(nAudited * nb);
+    const s0Targets = new Float32Array(nAudited);
+    for (let k = 0; k < nAudited; k++) {
+      const idx = targets[k];
+      const baseOff = idx * nb;
+      const s0 = Math.max(workSignals[baseOff + minBIdx], 1e-6);
+      s0Targets[k] = s0;
+      for (let b = 0; b < nb; b++) {
+        normSignals[k * nb + b] = workSignals[baseOff + b] / s0;
+      }
+    }
+
+    return {
+      nx,
+      ny,
+      nPix,
+      nb,
+      bValues,
+      schedule,
+      minBIdx,
+      estimator,
+      smoothSigmaPx,
+      roiBox: { x0, y0, x1, y1 },
+      fgMask,
+      workSignals,
+      targets,
+      nAudited,
+      s0Targets,
+      normSignals,
+    };
+  }
+
+  function auditClinicalSlice(payload = {}, onProgress = null) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const prep = payload._prepared || prepareClinicalSliceBatch(payload);
+    const {
+      nx,
+      ny,
+      nPix,
+      nb,
+      bValues,
+      schedule,
+      estimator,
+      smoothSigmaPx,
+      roiBox,
+      fgMask,
+      targets,
+      nAudited,
+      s0Targets,
+      normSignals,
+    } = prep;
+
+    const precomputed = payload.precomputedFits && payload.precomputedFits.Ds && payload.precomputedFits.Ds.length === nAudited
+      ? payload.precomputedFits
+      : null;
+
+    const auditedMask = new Uint8Array(nPix);
+    const s0Map = new Float32Array(nPix);
+    const dMap = new Float32Array(nPix);
+    const fMap = new Float32Array(nPix);
+    const dsMap = new Float32Array(nPix);
+    const railedMap = new Int8Array(nPix);
+    const sigmaHatMap = new Float32Array(nPix);
+
     const normIndexByPixel = new Int32Array(nPix);
     normIndexByPixel.fill(-1);
 
@@ -3815,19 +3986,31 @@
 
     for (let k = 0; k < nAudited; k++) {
       const idx = targets[k];
-      const baseOff = idx * nb;
-      const s0 = Math.max(workSignals[baseOff + minBIdx], 1e-6);
-      s0Map[idx] = s0;
+      s0Map[idx] = s0Targets[k];
       auditedMask[idx] = 1;
       normIndexByPixel[idx] = k;
 
-      for (let b = 0; b < nb; b++) {
-        const nv = workSignals[baseOff + b] / s0;
-        yBuf[b] = nv;
-        normSignals[k * nb + b] = nv;
+      let fit;
+      if (precomputed) {
+        const dV = precomputed.D[k];
+        const dsV = precomputed.Ds[k];
+        const fV = precomputed.f[k];
+        const rLo = Boolean(precomputed.railedLo ? precomputed.railedLo[k] : dsV <= BOUNDS.DS_MIN + 0.05e-3);
+        const rHi = Boolean(precomputed.railedHi ? precomputed.railedHi[k] : dsV >= BOUNDS.DS_MAX - 0.5e-3);
+        fit = {
+          D: dV,
+          Ds: dsV,
+          f: fV,
+          sigmaHat: precomputed.sigmaHat ? precomputed.sigmaHat[k] : 0.03,
+          railedLo: rLo,
+          railedHi: rHi,
+          railed: rLo || rHi,
+        };
+      } else {
+        for (let b = 0; b < nb; b++) yBuf[b] = normSignals[k * nb + b];
+        fit = fitVoxel(schedule, yBuf, estimator);
       }
 
-      const fit = fitVoxel(schedule, yBuf, estimator);
       dMap[idx] = fit.D;
       fMap[idx] = fit.f;
       dsMap[idx] = fit.Ds;
@@ -3840,7 +4023,7 @@
       if (fit.railed) railedCount++;
       else dsInt.push(fit.Ds * 1e3);
 
-      if (onProgress && (k + 1) % progStep === 0) {
+      if (!precomputed && onProgress && (k + 1) % progStep === 0) {
         onProgress(Math.min(99, Math.round(((k + 1) / nAudited) * 100)));
       }
     }
@@ -3864,7 +4047,7 @@
       schedule,
       estimator,
       smoothSigmaPx,
-      roiBox: { x0, y0, x1, y1 },
+      roiBox,
       elapsedMs,
       auditedMask,
       fgMask,
@@ -3892,6 +4075,481 @@
           Ds_e3: medianOf(dsInt),
           f: medianOf(fAll) || 0,
         },
+      },
+    };
+  }
+
+  function auditClinicalVolume(payload = {}, onProgress = null) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const nx = Math.max(1, payload.nx | 0);
+    const ny = Math.max(1, payload.ny | 0);
+    const nz = Math.max(1, payload.nz | 0);
+    const nb = Math.max(1, payload.nb | 0);
+    const volData = payload.volumeData;
+    if (!volData || volData.length < nx * ny * nz * nb) {
+      throw new Error('Volume payload length does not match 4D dimensions.');
+    }
+
+    const slicePix = nx * ny;
+    const volStride = slicePix * nz;
+    const sliceAudits = new Array(nz);
+    let totalVoxelsFitted = 0;
+
+    for (let z = 0; z < nz; z++) {
+      const sliceSignals = new Float32Array(slicePix * nb);
+      const zOff = z * slicePix;
+      for (let bi = 0; bi < nb; bi++) {
+        const bOff = bi * volStride + zOff;
+        for (let p = 0; p < slicePix; p++) {
+          sliceSignals[p * nb + bi] = volData[bOff + p];
+        }
+      }
+      const audit = auditClinicalSlice({
+        nx,
+        ny,
+        bValues: payload.bValues,
+        sliceSignals,
+        fgMask: payload.customFgMask || null,
+        roiBox: payload.roiBox || null,
+        estimator: payload.estimator,
+        smoothSigmaPx: payload.smoothSigmaPx,
+        autoMask: payload.autoMask !== false,
+      });
+      sliceAudits[z] = audit;
+      totalVoxelsFitted += audit.summary.nAudited;
+      if (onProgress) onProgress(Math.round(((z + 1) / nz) * 100));
+    }
+
+    const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+    return {
+      backend: 'CPU Web Worker',
+      nz,
+      totalVoxelsFitted,
+      elapsedMs,
+      voxelsPerSec: elapsedMs > 0 ? (1000.0 * totalVoxelsFitted) / elapsedMs : 0,
+      sliceAudits,
+    };
+  }
+
+  // --------------------------------------------------------------------------
+  // 9B. Continuous Coverage/Bias vs. True D* & Observable-Signal Regime Routing
+  // --------------------------------------------------------------------------
+  const CONDITIONAL_DSTAR_BINS_E3 = Object.freeze([10, 20, 30, 45, 60, 80, 100]);
+  const HIGH_DSTAR_THRESHOLD_E3 = 50.0;
+
+  function extractObservableRoutingFeatures(schedule, y, snrFallback = 30) {
+    const bArr = schedule.b;
+    const n = bArr.length;
+    let minB = Infinity;
+    for (let i = 0; i < n; i++) if (bArr[i] < minB) minB = bArr[i];
+
+    let s0Sum = 0.0, s0Cnt = 0;
+    let sVeryEarlySum = 0.0, sVeryEarlyCnt = 0, bVeryEarlySum = 0.0;
+    let sLowMidSum = 0.0, sLowMidCnt = 0, bLowMidSum = 0.0;
+    const highPts = [];
+    const lowPosPts = [];
+    let yMinBPos = Infinity, yLowTarget = null, bLowTarget = 0;
+
+    for (let i = 0; i < n; i++) {
+      const b = bArr[i];
+      const val = Math.max(y[i], 1e-5);
+      if (Math.abs(b - minB) <= 1e-6) {
+        s0Sum += val;
+        s0Cnt++;
+      } else {
+        if (b > 0 && b <= 60) {
+          lowPosPts.push({ b, y: val });
+        }
+        if (b < yMinBPos) {
+          yMinBPos = b;
+          yLowTarget = val;
+          bLowTarget = b;
+        }
+        if (b >= 5 && b <= 35) {
+          sVeryEarlySum += val;
+          bVeryEarlySum += b;
+          sVeryEarlyCnt++;
+        }
+        if (b >= 50 && b <= 125) {
+          sLowMidSum += val;
+          bLowMidSum += b;
+          sLowMidCnt++;
+        }
+        if (b >= 200) {
+          highPts.push({ b, lny: Math.log(val) });
+        }
+      }
+    }
+
+    const s0 = s0Cnt > 0 ? s0Sum / s0Cnt : 1.0;
+    const sEarly = sVeryEarlyCnt > 0 ? sVeryEarlySum / sVeryEarlyCnt : (yLowTarget !== null ? yLowTarget : s0);
+    const bEarly = sVeryEarlyCnt > 0 ? bVeryEarlySum / sVeryEarlyCnt : Math.max(bLowTarget, 10.0);
+    const sMid = sLowMidCnt > 0 ? sLowMidSum / sLowMidCnt : sEarly;
+    const bMid = sLowMidCnt > 0 ? bLowMidSum / sLowMidCnt : Math.max(bEarly * 2.2, 60.0);
+
+    // High-b parenchymal tail log-linear extrapolation S_slow(b) = A_slow * exp(-b * D_tail)
+    let slopeTail = 1.1e-3;
+    let interceptTail = Math.log(Math.max(0.8 * s0, 1e-4));
+    let tailRmse = 1.0 / clamp(snrFallback, 5, 200);
+    if (highPts.length >= 2) {
+      let mb = 0.0, my = 0.0;
+      for (let i = 0; i < highPts.length; i++) {
+        mb += highPts[i].b / highPts.length;
+        my += highPts[i].lny / highPts.length;
+      }
+      let sbb = 0.0, sby = 0.0;
+      for (let i = 0; i < highPts.length; i++) {
+        const db = highPts[i].b - mb;
+        sbb += db * db;
+        sby += db * (highPts[i].lny - my);
+      }
+      if (sbb > 1e-6) {
+        slopeTail = clamp(-sby / sbb, 0.1e-3, 4.0e-3);
+      }
+      interceptTail = Math.min(Math.log(s0 * 0.99), my + slopeTail * mb);
+      let rss = 0.0;
+      for (let i = 0; i < highPts.length; i++) {
+        const pred = Math.exp(interceptTail - slopeTail * highPts[i].b);
+        const orig = Math.exp(highPts[i].lny);
+        rss += (pred - orig) * (pred - orig);
+      }
+      if (highPts.length > 2) {
+        tailRmse = clamp(Math.sqrt(rss / (highPts.length - 2)), 0.004, 0.25);
+      }
+    }
+
+    const sSlow0 = clamp(Math.exp(interceptTail), 0.25 * s0, 0.99 * s0);
+    const p0 = Math.max(s0 - sSlow0, 0.025 * s0);
+    let fastDecayRatio = 0.0;
+    if (lowPosPts.length > 0) {
+      let sumP = 0.0;
+      for (let i = 0; i < lowPosPts.length; i++) {
+        const pt = lowPosPts[i];
+        const sSlowB = Math.exp(interceptTail - slopeTail * pt.b);
+        sumP += pt.y - sSlowB;
+      }
+      fastDecayRatio = clamp(1.0 - (sumP / lowPosPts.length) / p0, -0.4, 1.4);
+    } else {
+      const sSlowEarly = Math.exp(interceptTail - slopeTail * bEarly);
+      fastDecayRatio = clamp(1.0 - (sEarly - sSlowEarly) / p0, -0.4, 1.4);
+    }
+
+    // Purely observable, label-free low-b curvature & early attenuation features
+    const rEarly = clamp((s0 - sEarly) / Math.max(s0, 1e-6), -0.3, 0.9);
+    const earlyLogSlope = -Math.log(clamp(sEarly / s0, 1e-4, 1.5)) / Math.max(bEarly, 1.0);
+    const midLogSlope = -Math.log(clamp(sMid / Math.max(sEarly, 1e-4), 1e-4, 1.5)) / Math.max(bMid - bEarly, 15.0);
+    const lowBCurvature = clamp((earlyLogSlope - midLogSlope) * 100.0, -3.0, 6.0);
+    const logSnrEst = Math.log(clamp(s0 / Math.max(tailRmse, 1e-4), 5.0, 200.0));
+
+    return {
+      rEarly,
+      lowBCurvature,
+      fastDecayRatio,
+      logSnrEst,
+      vec: [rEarly, lowBCurvature, fastDecayRatio, logSnrEst],
+    };
+  }
+
+  function fitObservableLogistic4D(rows) {
+    const dim = 4;
+    const n = rows.length;
+    const means = new Float64Array(dim);
+    const sds = new Float64Array(dim).fill(1.0);
+    if (n === 0) return { w: new Float64Array(dim + 1), means, sds };
+
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < dim; j++) means[j] += rows[i].feats[j] / n;
+    }
+    const v = new Float64Array(dim);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j < dim; j++) {
+        const d = rows[i].feats[j] - means[j];
+        v[j] += d * d;
+      }
+    }
+    for (let j = 0; j < dim; j++) sds[j] = Math.max(Math.sqrt(v[j] / Math.max(n - 1, 1)), 1e-4);
+
+    const w = new Float64Array(dim + 1); // bias + 4 normalized features
+    const l2 = 0.12;
+    const lr = 0.25;
+    for (let step = 0; step < 50; step++) {
+      const grad = new Float64Array(dim + 1);
+      for (let i = 0; i < n; i++) {
+        let z = w[0];
+        for (let j = 0; j < dim; j++) z += w[j + 1] * ((rows[i].feats[j] - means[j]) / sds[j]);
+        const p = 1.0 / (1.0 + Math.exp(-clamp(z, -20, 20)));
+        const err = p - rows[i].yHigh;
+        grad[0] += err / n;
+        for (let j = 0; j < dim; j++) {
+          grad[j + 1] += (err * ((rows[i].feats[j] - means[j]) / sds[j])) / n;
+        }
+      }
+      w[0] -= lr * grad[0];
+      for (let j = 0; j < dim; j++) {
+        w[j + 1] -= lr * (grad[j + 1] + (l2 * w[j + 1]) / Math.max(n, 1));
+      }
+    }
+    return { w, means, sds };
+  }
+
+  function predictObservableLogistic4D(model, feats) {
+    let z = model.w[0];
+    for (let j = 0; j < 4; j++) {
+      z += model.w[j + 1] * ((feats[j] - model.means[j]) / model.sds[j]);
+    }
+    return 1.0 / (1.0 + Math.exp(-clamp(z, -20, 20)));
+  }
+
+  function conformalQuantileSorted(arr, targetCoverage) {
+    if (!arr.length) return 0.0;
+    const sorted = arr.slice().sort((a, b) => a - b);
+    const n = sorted.length;
+    const idx = clamp(Math.ceil((n + 1) * targetCoverage) - 1, 0, n - 1);
+    return sorted[idx];
+  }
+
+  function runConditionalDiagnostics(params = {}) {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const schedule = resolveSchedule(params);
+    const shift = ['none', 'snr_drop', 'drop_low_b', 'perfusion_drift'].includes(params.shift)
+      ? params.shift
+      : 'none';
+    const testSchedule = shift === 'drop_low_b' ? omitLowBFromSchedule(schedule) : schedule;
+    const snr = clamp(Number(params.snr) || 30, 10, 100);
+    const trueD = clamp((Number(params.D_e3) || 1.1) * 1e-3, 0.4e-3, 2.5e-3);
+    const trueF = clamp(Number(params.f) || 0.20, 0.03, 0.45);
+    const targetCoverage = [0.80, 0.90, 0.95].includes(Number(params.coverage))
+      ? Number(params.coverage)
+      : 0.90;
+    const estimator = ['nlls', 'segmented', 'map'].includes(params.estimator) ? params.estimator : 'nlls';
+    const crlbMode = params.crlbMode === 'rician' ? 'rician' : 'gaussian';
+    const reality = ['biexp', 'triexp', 'kurtosis'].includes(params.reality) ? params.reality : 'biexp';
+    const conformalMode = ['adaptive', 'iw'].includes(params.conformalMode) ? params.conformalMode : 'constant';
+    const zVal = zQuantileForCoverage(targetCoverage);
+    const seed = ((Number(params.seed) >>> 0) || 20260613) + 4242;
+
+    const randnCal = createNormalGenerator(seed);
+    const randnTest = createNormalGenerator(seed + 7717);
+    const bins = CONDITIONAL_DSTAR_BINS_E3;
+    const nCalPerBin = 22;
+    const nTestPerBin = 60;
+    const dsMeta = PARAM_META.Ds;
+
+    // 1. Simulate stratified calibration set across D* bins
+    const calItems = [];
+    for (let bi = 0; bi < bins.length; bi++) {
+      const dsE3 = bins[bi];
+      const dsVal = dsE3 * 1e-3;
+      const cleanCal = forwardRealitySignal(schedule, trueD, dsVal, trueF, reality);
+      const sigCal = referenceSignal(schedule, trueF) / snr;
+      for (let i = 0; i < nCalPerBin; i++) {
+        const y = addRicianNoise(cleanCal, sigCal, randnCal);
+        const fit = fitVoxel(schedule, y, estimator);
+        const crlb = computeFisherCRLB(schedule, fit.D, fit.Ds, fit.f, fit.sigmaHat, { crlbMode });
+        const seLocal = Number.isFinite(crlb.Ds) ? Math.min(crlb.Ds, BOUNDS.DS_MAX - BOUNDS.DS_MIN) : BOUNDS.DS_MAX - BOUNDS.DS_MIN;
+        const scale = Math.min(Math.hypot(seLocal, dsMeta.epsSqrt), dsMeta.seCap);
+        const absErr = Math.abs(fit.Ds - dsVal);
+        const feats = extractObservableRoutingFeatures(schedule, y, snr).vec;
+        const yHigh = dsE3 >= HIGH_DSTAR_THRESHOLD_E3 ? 1 : 0;
+        const plugRoute = fit.Ds * 1e3 >= HIGH_DSTAR_THRESHOLD_E3 || fit.railedHi ? 1 : 0;
+        calItems.push({
+          trueDs: dsVal,
+          trueDs_e3: dsE3,
+          yHigh,
+          fit,
+          seLocal,
+          scale,
+          absErr,
+          adaptScore: absErr / Math.max(scale, 1e-9),
+          feats,
+          plugRoute,
+          obsRoute: 0,
+        });
+      }
+    }
+
+    // 5-fold out-of-fold observable logistic routing on calibration cohort (prevents in-sample over-optimism)
+    for (let fold = 0; fold < 5; fold++) {
+      const tr = calItems.filter((_, idx) => idx % 5 !== fold);
+      const clf = fitObservableLogistic4D(tr);
+      for (let idx = fold; idx < calItems.length; idx += 5) {
+        calItems[idx].obsRoute = predictObservableLogistic4D(clf, calItems[idx].feats) >= 0.5 ? 1 : 0;
+      }
+    }
+    const finalObsClf = fitObservableLogistic4D(calItems);
+
+    const useAdaptiveScores = conformalMode === 'adaptive';
+    const scoreOf = (it) => (useAdaptiveScores ? it.adaptScore : it.absErr);
+
+    const qConstAll = conformalQuantileSorted(calItems.map((it) => it.absErr), targetCoverage);
+    const qAdaptAll = conformalQuantileSorted(calItems.map((it) => it.adaptScore), targetCoverage);
+
+    const plugLowScores = calItems.filter((it) => it.plugRoute === 0).map((it) => scoreOf(it));
+    const plugHighScores = calItems.filter((it) => it.plugRoute === 1).map((it) => scoreOf(it));
+    const qPlugFallback = useAdaptiveScores ? qAdaptAll : qConstAll;
+    const qPlugLow = plugLowScores.length >= 10 ? conformalQuantileSorted(plugLowScores, targetCoverage) : qPlugFallback;
+    const qPlugHigh = plugHighScores.length >= 10 ? conformalQuantileSorted(plugHighScores, targetCoverage) : qPlugFallback;
+
+    const obsLowScores = calItems.filter((it) => it.obsRoute === 0).map((it) => scoreOf(it));
+    const obsHighScores = calItems.filter((it) => it.obsRoute === 1).map((it) => scoreOf(it));
+    const qObsLow = obsLowScores.length >= 10 ? conformalQuantileSorted(obsLowScores, targetCoverage) : qPlugFallback;
+    const qObsHigh = obsHighScores.length >= 10 ? conformalQuantileSorted(obsHighScores, targetCoverage) : qPlugFallback;
+
+    // 2. Stratified held-out sweep across true D* continuum
+    const binResults = [];
+    let totalTest = 0;
+    let plugCorrect = 0;
+    let obsCorrect = 0;
+    let highDsCount = 0;
+    let highDsNaiveHit = 0;
+    let highDsPlugHit = 0;
+    let highDsObsHit = 0;
+    let highDsRailedCount = 0;
+    let highDsRailedPlugMisroute = 0;
+    let highDsRailedObsMisroute = 0;
+
+    let forwardTestSched = testSchedule;
+    if (shift === 'perfusion_drift' && schedule.is2D && schedule.te) {
+      const driftedWt = new Float64Array(schedule.te.length);
+      const t2tDrift = (schedule.t2t || T2_T_MS) * 0.85;
+      for (let m = 0; m < driftedWt.length; m++) driftedWt[m] = Math.exp(-schedule.te[m] / t2tDrift);
+      forwardTestSched = { ...schedule, wt: driftedWt };
+    }
+
+    for (let bi = 0; bi < bins.length; bi++) {
+      const trueDs_e3 = bins[bi];
+      let simDs_e3 = trueDs_e3;
+      let simF = trueF;
+      let simSnr = snr;
+      if (shift === 'snr_drop') simSnr = snr * 0.60;
+      if (shift === 'perfusion_drift') {
+        simDs_e3 = clamp(trueDs_e3 * 1.35, 5.0, 145.0);
+        simF = clamp(trueF * 0.75, 0.03, 0.45);
+      }
+      const simDs = simDs_e3 * 1e-3;
+      const evalDs = shift === 'perfusion_drift' ? simDs : trueDs_e3 * 1e-3;
+      const isHigh = trueDs_e3 >= HIGH_DSTAR_THRESHOLD_E3 ? 1 : 0;
+
+      const cleanT = forwardRealitySignal(forwardTestSched, trueD, simDs, simF, reality);
+      const sigT = referenceSignal(forwardTestSched, simF) / simSnr;
+
+      let nHitNaive = 0;
+      let nHitSplit = 0;
+      let nHitAdapt = 0;
+      let nHitPlug = 0;
+      let nHitObs = 0;
+      let nRail = 0;
+      let nBelowLoPlug = 0;
+      let nAboveHiPlug = 0;
+      let nBelowLoObs = 0;
+      let nAboveHiObs = 0;
+      let sumBias = 0.0;
+      const errs = [];
+
+      for (let i = 0; i < nTestPerBin; i++) {
+        const y = addRicianNoise(cleanT, sigT, randnTest);
+        const fit = fitVoxel(testSchedule, y, estimator);
+        const crlb = computeFisherCRLB(testSchedule, fit.D, fit.Ds, fit.f, fit.sigmaHat, { crlbMode });
+        const seLocal = Number.isFinite(crlb.Ds) ? Math.min(crlb.Ds, BOUNDS.DS_MAX - BOUNDS.DS_MIN) : BOUNDS.DS_MAX - BOUNDS.DS_MIN;
+        const scale = Math.min(Math.hypot(seLocal, dsMeta.epsSqrt), dsMeta.seCap);
+
+        const bias_e3 = (fit.Ds - evalDs) * 1e3;
+        errs.push(bias_e3);
+        sumBias += bias_e3;
+        if (fit.railed) nRail++;
+
+        // Naive asymptotic interval
+        const nLo = Math.max(BOUNDS.DS_MIN, fit.Ds - zVal * seLocal);
+        const nHi = Math.min(BOUNDS.DS_MAX, fit.Ds + zVal * seLocal);
+        const naiveOk = evalDs >= nLo - 1e-9 && evalDs <= nHi + 1e-9;
+        if (naiveOk) nHitNaive++;
+
+        // Marginal Split-Conformal & Adaptive CRLB-Weighted
+        const sLo = Math.max(BOUNDS.DS_MIN, fit.Ds - qConstAll);
+        const sHi = Math.min(BOUNDS.DS_MAX, fit.Ds + qConstAll);
+        if (evalDs >= sLo - 1e-9 && evalDs <= sHi + 1e-9) nHitSplit++;
+
+        const aLo = Math.max(BOUNDS.DS_MIN, fit.Ds - qAdaptAll * scale);
+        const aHi = Math.min(BOUNDS.DS_MAX, fit.Ds + qAdaptAll * scale);
+        if (evalDs >= aLo - 1e-9 && evalDs <= aHi + 1e-9) nHitAdapt++;
+
+        // Plug-in D*_hat routing vs Observable-Signal Classifier routing
+        const plugPredHigh = fit.Ds * 1e3 >= HIGH_DSTAR_THRESHOLD_E3 || fit.railedHi ? 1 : 0;
+        const obsFeats = extractObservableRoutingFeatures(testSchedule, y, simSnr).vec;
+        const obsPredHigh = predictObservableLogistic4D(finalObsClf, obsFeats) >= 0.5 ? 1 : 0;
+
+        totalTest++;
+        if (plugPredHigh === isHigh) plugCorrect++;
+        if (obsPredHigh === isHigh) obsCorrect++;
+
+        const qp = plugPredHigh ? qPlugHigh : qPlugLow;
+        const hp = useAdaptiveScores ? qp * scale : qp;
+        const pLo = Math.max(BOUNDS.DS_MIN, fit.Ds - hp);
+        const pHi = Math.min(BOUNDS.DS_MAX, fit.Ds + hp);
+        const pOk = evalDs >= pLo - 1e-9 && evalDs <= pHi + 1e-9;
+        if (pOk) nHitPlug++;
+        if (evalDs < pLo - 1e-9) nBelowLoPlug++;
+        if (evalDs > pHi + 1e-9) nAboveHiPlug++;
+
+        const qo = obsPredHigh ? qObsHigh : qObsLow;
+        const ho = useAdaptiveScores ? qo * scale : qo;
+        const oLo = Math.max(BOUNDS.DS_MIN, fit.Ds - ho);
+        const oHi = Math.min(BOUNDS.DS_MAX, fit.Ds + ho);
+        const oOk = evalDs >= oLo - 1e-9 && evalDs <= oHi + 1e-9;
+        if (oOk) nHitObs++;
+        if (evalDs < oLo - 1e-9) nBelowLoObs++;
+        if (evalDs > oHi + 1e-9) nAboveHiObs++;
+
+        if (isHigh) {
+          highDsCount++;
+          if (naiveOk) highDsNaiveHit++;
+          if (pOk) highDsPlugHit++;
+          if (oOk) highDsObsHit++;
+        }
+        if (fit.railed) {
+          highDsRailedCount++;
+          if (plugPredHigh !== isHigh) highDsRailedPlugMisroute++;
+          if (obsPredHigh !== isHigh) highDsRailedObsMisroute++;
+        }
+      }
+
+      errs.sort((a, b) => a - b);
+      binResults.push({
+        trueDs_e3,
+        nTest: nTestPerBin,
+        naiveCovPct: (100.0 * nHitNaive) / nTestPerBin,
+        splitCovPct: (100.0 * nHitSplit) / nTestPerBin,
+        adaptiveCovPct: (100.0 * nHitAdapt) / nTestPerBin,
+        pluginRoutedCovPct: (100.0 * nHitPlug) / nTestPerBin,
+        observableRoutedCovPct: (100.0 * nHitObs) / nTestPerBin,
+        meanBias_e3: sumBias / nTestPerBin,
+        p25Bias_e3: errs[Math.floor(0.25 * (errs.length - 1))] || 0,
+        p75Bias_e3: errs[Math.floor(0.75 * (errs.length - 1))] || 0,
+        railingPct: (100.0 * nRail) / nTestPerBin,
+        belowLowerPlugPct: (100.0 * nBelowLoPlug) / nTestPerBin,
+        aboveUpperPlugPct: (100.0 * nAboveHiPlug) / nTestPerBin,
+        belowLowerObsPct: (100.0 * nBelowLoObs) / nTestPerBin,
+        aboveUpperObsPct: (100.0 * nAboveHiObs) / nTestPerBin,
+      });
+    }
+
+    const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+    return {
+      elapsedMs,
+      targetCoveragePct: targetCoverage * 100.0,
+      thresholdDs_e3: HIGH_DSTAR_THRESHOLD_E3,
+      bins: binResults,
+      routing: {
+        pluginAccPct: (100.0 * plugCorrect) / Math.max(totalTest, 1),
+        observableAccPct: (100.0 * obsCorrect) / Math.max(totalTest, 1),
+        highDsNaiveCovPct: (100.0 * highDsNaiveHit) / Math.max(highDsCount, 1),
+        highDsPluginCovPct: (100.0 * highDsPlugHit) / Math.max(highDsCount, 1),
+        highDsObservableCovPct: (100.0 * highDsObsHit) / Math.max(highDsCount, 1),
+        railedHighCount: highDsRailedCount,
+        railingMisroutePluginPct:
+          highDsRailedCount > 0 ? (100.0 * highDsRailedPlugMisroute) / highDsRailedCount : 0.0,
+        railingMisrouteObservablePct:
+          highDsRailedCount > 0 ? (100.0 * highDsRailedObsMisroute) / highDsRailedCount : 0.0,
       },
     };
   }
@@ -4240,12 +4898,18 @@
     PHANTOM_REGION_NAMES,
     medianOf,
     smoothSlice2DGaussian,
+    preparePhantomBatch,
     runPhantomExperiment,
     computeAbstentionMetrics,
     computeDecisionCurveAnalysis,
     ACTIVE_CANDIDATE_B,
     runActiveAcquisitionSimulation,
+    prepareClinicalSliceBatch,
     auditClinicalSlice,
+    auditClinicalVolume,
+    CONDITIONAL_DSTAR_BINS_E3,
+    extractObservableRoutingFeatures,
+    runConditionalDiagnostics,
     runABProtocolComparison,
     optimizeBScheduleDOptimal,
     parseAndFitUserVoxel,

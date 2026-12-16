@@ -1,6 +1,6 @@
 /* ============================================================================
- * qMRI UQ Explorer — Multi-Modality Workbench Controller & Canvas Suite (v6)
- * Coordinates IVIM Diffusion + DCE-MRI Perfusion + Anomalous dMRI + CPMG T2
+ * Medical Physics UQ Explorer — Multi-Modality Workbench Controller (v8)
+ * Coordinates IVIM, DCE-MRI, Anomalous dMRI, CPMG T2, Spectral CT & RT Motion
  * Pure vanilla ES6 JavaScript · Zero external dependencies · Zero API calls
  * ============================================================================ */
 (function (root, factory) {
@@ -24,19 +24,27 @@
   const MOD_META = Object.freeze({
     ivim: {
       label: 'IVIM Diffusion',
-      subtitle: 'Active Acquisition, Boundary-Railing, Exact Rician CRLB, Conformal Coverage, DCA & Round-Trip NIfTI Audit',
+      subtitle: 'Active Acquisition, Boundary-Railing, Exact Rician CRLB, Continuous Diagnostics, WebGPU Volume Audit & Python Sandbox',
     },
     dce: {
       label: 'DCE-MRI Perfusion',
       subtitle: 'Parker AIF Kinetics, Temporal Resolution Ceilings, Extended vs. Standard Tofts & Split-Conformal Coverage',
     },
     anomalous: {
-      label: 'Anomalous dMRI',
+      label: 'Anomalous Diffusion',
       subtitle: 'Stretched-Exponential (KWW) & Fractional CTRW, b_max Phase Transition, α Railing & Conformal Intervals',
     },
     cpmg: {
-      label: 'CPMG T2 Relaxometry',
+      label: 'CPMG T2 / EPG',
       subtitle: '56-Echo Extended Phase Graph (EPG), Stimulated-Echo Rebound, Tikhonov Myelin Leakage & Conformal UQ',
+    },
+    spectral_ct: {
+      label: 'Spectral CT',
+      subtitle: 'Polychromatic Dual-kVp Material Decomposition, Iodine K-Edge, Photon-Starvation Railing & Conformal UQ',
+    },
+    rt_motion: {
+      label: 'RT Motion',
+      subtitle: 'Non-Stationary Respiratory Drift, Dynamic MLC Interplay, Causal Tracking/Gating & Conformal D95 Intervals',
     },
   });
 
@@ -52,9 +60,19 @@
       `<li><strong>Finite-Sample Conformal UQ:</strong> Split-conformal calibration on exchangeable Rician Monte Carlo realizations maintains nominal <code>(1 − α)</code> interval validity across high-b noise floors.</li>`,
     ].join(''),
     cpmg: [
-      `<li><strong>Extended Phase Graph (EPG) Stimulated-Echo Physics:</strong> Imperfect B<sub>1</sub> refocusing pulses (<code>β &lt; 180°</code>) create stimulated-echo pathways that cause second-echo overshoot (<code>S₂ / S₁ &gt; 1</code>) and corrupt naive exponential T<sub>2</sub> fits (<a href="https://doi.org/10.1002/mrm.24222" target="_blank" rel="noopener">Prasloski et al., <em>MRM</em> 2012</a>).</li>`,
+      `<li><strong>Extended Phase Graph (EPG) Stimulated-Echo Physics:</strong> Imperfect B<sub>1</sub> refocusing pulses (<code>β &lt; 180°</code>) create stimulated-echo pathways that create second-echo overshoot (<code>S₂ / S₁ &gt; 1</code>) and corrupt naive exponential T<sub>2</sub> fits (<a href="https://doi.org/10.1002/mrm.24222" target="_blank" rel="noopener">Prasloski et al., <em>MRM</em> 2012</a>).</li>`,
       `<li><strong>Drop-1st-Echo Fallacy vs. EPG Inversion:</strong> Dropping the first echo fails to remove stimulated-echo rebounds on even echoes, hallucinating false-positive myelin water fraction (<code>MWF</code>) in pure CSF; inverting the exact slice-profile EPG dictionary eliminates rebound artifacts.</li>`,
       `<li><strong>Tikhonov Regularization &amp; Myelin Leakage:</strong> Excess curvature smoothing (<code>μ ≥ 0.25</code>) smears the 75 ms intra/extracellular water peak leftward into the <code>T₂ ≤ 40 ms</code> myelin window, biasing MWF upward while split-conformal intervals absorb finite-sample error.</li>`,
+    ].join(''),
+    spectral_ct: [
+      `<li><strong>Polychromatic Dual-Energy CT &amp; Iodine K-Edge:</strong> Dual-kVp spectra with tin filtration (<code>0.4–0.6 mm Sn</code>) decouple photoelectric absorption near the <code>33.2 keV</code> iodine K-edge from Compton scatter (<a href="https://doi.org/10.1109/TMI.2013.2290198" target="_blank" rel="noopener">Bornefalk, <em>IEEE TMI</em> 2014</a>; <a href="https://doi.org/10.1088/1361-6560/aa4e5c" target="_blank" rel="noopener">Ehn et al., <em>PMB</em> 2017</a>).</li>`,
+      `<li><strong>Photon Starvation &amp; Zero-Boundary Railing:</strong> At low incident flux or thick water paths, constrained WNLS pins low iodine concentrations at <code>â<sub>I</sub> → 0</code> while unconstrained WNLS produces unphysical negative estimates; unmodeled calcium/bone introduces systematic beam-hardening bias.</li>`,
+      `<li><strong>Finite-Sample Conformal Material Bounds:</strong> Split-conformal prediction intervals absorb both constrained zero-railing skewness and beam-hardening misspecification bias to preserve target <code>(1 − α)</code> validity.</li>`,
+    ].join(''),
+    rt_motion: [
+      `<li><strong>Stationary Margin Breakdown Under Drift:</strong> Classical van Herk margin recipes (<code>M = 2.5Σ + 0.7σ</code>) assume stationary periodic breathing and suffer severe CTV <code>D<sub>95</sub></code> underdose under directional baseline drift or cough transients (<a href="https://doi.org/10.1016/S0360-3016(00)00448-X" target="_blank" rel="noopener">van Herk et al., <em>IJROBP</em> 2000</a>).</li>`,
+      `<li><strong>Strictly Causal Zero-Lookahead Tracking &amp; Gating:</strong> An online EWMA baseline tracker (<code>μ̂(t)</code> using only causal observations <code>[0..t]</code>) combined with excursion beam-hold gating and asymmetric OAR protection reduces asymmetric regret without uniform margin blowup.</li>`,
+      `<li><strong>Conformal D<sub>95</sub> Calibration:</strong> Distribution-free split-conformal prediction intervals calibrated on held-out delivered fractions maintain nominal <code>(1 − α)</code> coverage even when stationary Gaussian intervals collapse.</li>`,
     ].join(''),
   });
 
@@ -74,6 +92,18 @@
     { key: 'pure_csf', label: 'Pure CSF Phantom (MWF = 0, Flip = 160°)' },
     { key: 'wm_dropout', label: 'WM Transmit Drop-Out (MWF = 0.12, 165°)' },
     { key: 'tikhonov_leakage', label: 'Tikhonov Leakage Trap (mu = 0.35)' },
+  ];
+
+  const SPECTRAL_PRESET_LIST = [
+    { key: 'clinical_tin', label: 'Tin-Filtered Clinical (80/140+0.4Sn)' },
+    { key: 'photon_starved', label: 'Photon-Starvation Wall (80/120, N0=5e4)' },
+    { key: 'calcium_hardening', label: 'Unmodeled Bone/Ca Hardening (+0.45 g/cm²)' },
+  ];
+
+  const RT_PRESET_LIST = [
+    { key: 'stationary_nominal', label: 'Stationary Periodic (van Herk)' },
+    { key: 'drift_breakdown', label: 'Baseline Drift Breakdown (+8.5 mm)' },
+    { key: 'causal_gate_rescue', label: 'Cough + Drift: Causal Tracker & Gate' },
   ];
 
   function clamp(v, lo, hi) {
@@ -1011,6 +1041,426 @@
   }
 
   // --------------------------------------------------------------------------
+  // Spectral CT Panel 01 & Panel 02 Canvas Renderers
+  // --------------------------------------------------------------------------
+  function renderSpectralP1(canvas, res, hoveredIdx) {
+    if (!canvas || !res || !res.energiesKev) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const pad = { top: 18, right: 16, bottom: 34, left: 48 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+
+    const eArr = res.energiesKev;
+    const tL = res.spectra.transLow;
+    const tH = res.spectra.transHigh;
+    let maxS = 1e-3;
+    for (let i = 0; i < eArr.length; i++) {
+      if (tL[i] > maxS) maxS = tL[i];
+      if (tH[i] > maxS) maxS = tH[i];
+    }
+    maxS *= 1.15;
+    const xOfE = (e) => pad.left + ((e - 20.0) / 130.0) * pw;
+    const yOfS = (v) => pad.top + ph * (1 - clamp(v / maxS, 0, 1));
+
+    ctx.strokeStyle = P.grid;
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    for (const et of [20, 40, 60, 80, 100, 120, 140]) {
+      const x = xOfE(et);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.top);
+      ctx.lineTo(x, pad.top + ph);
+      ctx.stroke();
+      ctx.fillText(`${et}`, x, pad.top + ph + 14);
+    }
+
+    // Iodine K-edge marker at 33.2 keV
+    const xK = xOfE(33.2);
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = P.coral;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(xK, pad.top);
+    ctx.lineTo(xK, pad.top + ph);
+    ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = P.coral;
+    ctx.textAlign = 'left';
+    ctx.fillText('I K-edge (33.2 keV)', xK + 4, pad.top + 12);
+
+    // Transmitted Low-kVp spectrum
+    ctx.strokeStyle = P.goldBright;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i < eArr.length; i++) {
+      const x = xOfE(eArr[i]);
+      const y = yOfS(tL[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Transmitted High-kVp (+Sn) spectrum
+    ctx.strokeStyle = P.teal;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i < eArr.length; i++) {
+      const x = xOfE(eArr[i]);
+      const y = yOfS(tH[i]);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Inset showing hovered ray observed vs fitted counts
+    const vIdx = hoveredIdx !== null && res.testResults[hoveredIdx] ? hoveredIdx : 0;
+    const vox = res.testResults[vIdx];
+    if (vox) {
+      const inW = Math.min(165, pw * 0.44);
+      const inH = 54;
+      const inX = pad.left + pw - inW - 8;
+      const inY = pad.top + 8;
+      ctx.fillStyle = P.trackBg;
+      ctx.fillRect(inX, inY, inW, inH);
+      ctx.strokeStyle = P.axis;
+      ctx.strokeRect(inX, inY, inW, inH);
+      ctx.fillStyle = P.ink;
+      ctx.font = `9.5px ${P.mono}`;
+      ctx.textAlign = 'left';
+      ctx.fillText(`Ray #${vox.testIndex} (a_I=${(vox.hat * 1000).toFixed(1)} mg/cm²)`, inX + 6, inY + 14);
+      ctx.fillStyle = P.goldBright;
+      ctx.fillText(`Low y=${vox.yL.toFixed(0)} (fit ${vox.muLHat.toFixed(0)})`, inX + 6, inY + 30);
+      ctx.fillStyle = P.teal;
+      ctx.fillText(`High y=${vox.yH.toFixed(0)} (fit ${vox.muHHat.toFixed(0)})`, inX + 6, inY + 44);
+    }
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, ph);
+    ctx.fillStyle = P.ink3;
+    ctx.font = `10px ${P.mono}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Photon Energy E (keV) · Transmitted Polychromatic Spectra', pad.left + pw / 2, h - 6);
+  }
+
+  function renderSpectralP2(canvas, res) {
+    if (!canvas || !res || !res.fluxSweep) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const pad = { top: 18, right: 44, bottom: 34, left: 48 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+
+    const sw = res.fluxSweep;
+    const xOfF = (lf) => pad.left + ((lf - 4.7) / 2.0) * pw;
+    let maxCrlb = 20.0;
+    for (let i = 0; i < sw.length; i++) if (sw[i].crlbMg > maxCrlb) maxCrlb = sw[i].crlbMg;
+    maxCrlb = Math.min(260, Math.ceil(maxCrlb / 10) * 10);
+    const yOfC = (c) => pad.top + ph * (1 - clamp(c / maxCrlb, 0, 1));
+    const yOfR = (r) => pad.top + ph * (1 - clamp(r / 100.0, 0, 1));
+
+    ctx.strokeStyle = P.grid;
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    for (const lf of [4.7, 5.2, 5.7, 6.2, 6.7]) {
+      const x = xOfF(lf);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.top);
+      ctx.lineTo(x, pad.top + ph);
+      ctx.stroke();
+      ctx.fillText(`10^${lf.toFixed(1)}`, x, pad.top + ph + 14);
+    }
+
+    ctx.textAlign = 'right';
+    for (let k = 0; k <= 3; k++) {
+      const val = (maxCrlb * k) / 3;
+      const y = yOfC(val);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + pw, y);
+      ctx.stroke();
+      ctx.fillStyle = P.gold;
+      ctx.fillText(val.toFixed(0), pad.left - 5, y + 3);
+    }
+
+    ctx.textAlign = 'left';
+    for (const rTick of [0, 50, 100]) {
+      ctx.fillStyle = P.coral;
+      ctx.fillText(`${rTick}%`, pad.left + pw + 5, yOfR(rTick) + 3);
+    }
+
+    // Zero-Railing % curve
+    ctx.strokeStyle = P.coral;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i < sw.length; i++) {
+      const x = xOfF(sw[i].log10Flux);
+      const y = yOfR(sw[i].railingPct);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // CRLB(a_I) curve
+    ctx.strokeStyle = P.goldBright;
+    ctx.lineWidth = 2.3;
+    ctx.beginPath();
+    for (let i = 0; i < sw.length; i++) {
+      const x = xOfF(sw[i].log10Flux);
+      const y = yOfC(sw[i].crlbMg);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    const xCur = xOfF(res.params.log10Flux);
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = P.ink;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(xCur, pad.top);
+    ctx.lineTo(xCur, pad.top + ph);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = P.goldBright;
+    ctx.strokeStyle = P.navyAbyss;
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.arc(xCur, yOfC(Math.min(maxCrlb, res.metrics.crlbIodineMg)), 4.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, ph);
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    ctx.fillText('Incident Flux N₀ (photons/ray) · Gold=CRLB(mg/cm²) · Coral=Zero-Rail%', pad.left + pw / 2, h - 6);
+  }
+
+  // --------------------------------------------------------------------------
+  // RT Motion Panel 01 & Panel 02 Canvas Renderers
+  // --------------------------------------------------------------------------
+  function renderRtMotionP1(canvas, res, hoveredIdx) {
+    if (!canvas || !res || !res.tGrid) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const pad = { top: 18, right: 16, bottom: 34, left: 46 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+
+    const vIdx = hoveredIdx !== null && res.testResults[hoveredIdx] ? hoveredIdx : 0;
+    const vox = res.testResults[vIdx];
+    if (!vox) return;
+
+    const tArr = res.tGrid;
+    const xArr = vox.xTrace;
+    const muHat = vox.muHat;
+    const beamOn = vox.beamOn;
+    const yMin = -12.0;
+    const yMax = 22.0;
+    const xOfT = (t) => pad.left + (t / 60.0) * pw;
+    const yOfX = (x) => pad.top + ph * (1 - clamp((x - yMin) / (yMax - yMin), 0, 1));
+
+    // Shade gated-off beam holds
+    for (let k = 0; k < tArr.length; k++) {
+      if (!beamOn[k]) {
+        const x0 = xOfT(tArr[k]);
+        const bw = pw / Math.max(tArr.length - 1, 1);
+        ctx.fillStyle = P.coralDim;
+        ctx.fillRect(x0 - bw * 0.5, pad.top, bw + 1, ph);
+      }
+    }
+
+    ctx.strokeStyle = P.grid;
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    for (const tt of [0, 15, 30, 45, 60]) {
+      const x = xOfT(tt);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.top);
+      ctx.lineTo(x, pad.top + ph);
+      ctx.stroke();
+      ctx.fillText(`${tt}s`, x, pad.top + ph + 14);
+    }
+    ctx.textAlign = 'right';
+    for (const xv of [-10, 0, 10, 20]) {
+      const y = yOfX(xv);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + pw, y);
+      ctx.stroke();
+      ctx.fillText(`${xv}`, pad.left - 5, y + 3);
+    }
+
+    // van Herk margin band [-M, +M]
+    const yMTop = yOfX(res.params.vanHerkM);
+    const yMBot = yOfX(-res.params.vanHerkM);
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = P.ink3;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, yMTop);
+    ctx.lineTo(pad.left + pw, yMTop);
+    ctx.moveTo(pad.left, yMBot);
+    ctx.lineTo(pad.left + pw, yMBot);
+    ctx.stroke();
+    ctx.restore();
+
+    // Respiratory trajectory x(t)
+    ctx.strokeStyle = P.goldBright;
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    for (let k = 0; k < tArr.length; k++) {
+      const x = xOfT(tArr[k]);
+      const y = yOfX(xArr[k]);
+      if (k === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Causal baseline tracker muHat(t) when active
+    if (res.params.policy === 'causal_drift') {
+      ctx.strokeStyle = P.teal;
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      for (let k = 0; k < tArr.length; k++) {
+        const x = xOfT(tArr[k]);
+        const y = yOfX(muHat[k]);
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = P.ink2;
+    ctx.textAlign = 'left';
+    ctx.font = `9.5px ${P.mono}`;
+    ctx.fillText(`Fraction #${vox.testIndex} · Duty ${vox.dutyCyclePct.toFixed(0)}% · D95=${vox.trueVal.toFixed(1)}%`, pad.left + 6, pad.top + 12);
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, ph);
+    ctx.fillStyle = P.ink3;
+    ctx.font = `10px ${P.mono}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('Delivery Time t (s) · SI Excursion (mm) · Coral=Beam Hold', pad.left + pw / 2, h - 6);
+  }
+
+  function renderRtMotionP2(canvas, res, hoveredIdx) {
+    if (!canvas || !res || !res.zGrid) return;
+    const { ctx, w, h, P } = setupHiDPICanvas(canvas);
+    const pad = { top: 18, right: 16, bottom: 34, left: 46 };
+    const pw = w - pad.left - pad.right;
+    const ph = h - pad.top - pad.bottom;
+
+    const zArr = res.zGrid;
+    const xOfZ = (z) => pad.left + ((z + 45.0) / 90.0) * pw;
+    const yOfD = (d) => pad.top + ph * (1 - clamp(d / 110.0, 0, 1));
+
+    // CTV [-15, +15] and OAR [+21, +36] shading
+    ctx.fillStyle = P.goldDim;
+    ctx.fillRect(xOfZ(-15), pad.top, xOfZ(15) - xOfZ(-15), ph);
+    ctx.fillStyle = P.coralDim;
+    ctx.fillRect(xOfZ(21), pad.top, xOfZ(36) - xOfZ(21), ph);
+
+    ctx.strokeStyle = P.grid;
+    ctx.lineWidth = 1;
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillStyle = P.ink3;
+    ctx.textAlign = 'center';
+    for (const zt of [-40, -15, 0, 15, 30, 45]) {
+      const x = xOfZ(zt);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.top);
+      ctx.lineTo(x, pad.top + ph);
+      ctx.stroke();
+      ctx.fillText(`${zt}`, x, pad.top + ph + 14);
+    }
+    ctx.textAlign = 'right';
+    for (const dt of [0, 50, 95, 100]) {
+      const y = yOfD(dt);
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + pw, y);
+      ctx.stroke();
+      ctx.fillText(`${dt}%`, pad.left - 5, y + 3);
+    }
+
+    // 95% Rx horizontal target
+    const y95 = yOfD(95.0);
+    ctx.save();
+    ctx.setLineDash([4, 3]);
+    ctx.strokeStyle = P.goldBright;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y95);
+    ctx.lineTo(pad.left + pw, y95);
+    ctx.stroke();
+    ctx.restore();
+
+    // Companion comparison curves: van Herk (coral) vs Causal (teal)
+    const comp = res.comparison;
+    if (comp && comp.vanHerkDose) {
+      ctx.strokeStyle = P.coral;
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      for (let i = 0; i < zArr.length; i++) {
+        const x = xOfZ(zArr[i]);
+        const y = yOfD(comp.vanHerkDose[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    if (comp && comp.causalDose) {
+      ctx.strokeStyle = P.teal;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      for (let i = 0; i < zArr.length; i++) {
+        const x = xOfZ(zArr[i]);
+        const y = yOfD(comp.causalDose[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // Active hovered patient dose profile (bright gold)
+    const vIdx = hoveredIdx !== null && res.testResults[hoveredIdx] ? hoveredIdx : 0;
+    const vox = res.testResults[vIdx];
+    if (vox && vox.doseProfile) {
+      ctx.strokeStyle = P.goldBright;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i < zArr.length; i++) {
+        const x = xOfZ(zArr[i]);
+        const y = yOfD(vox.doseProfile[i]);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    ctx.font = `9.5px ${P.mono}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = P.goldBright;
+    ctx.fillText('CTV', xOfZ(0), pad.top + 12);
+    ctx.fillStyle = P.coral;
+    ctx.fillText('OAR', xOfZ(28.5), pad.top + 12);
+
+    ctx.strokeStyle = P.axis;
+    ctx.strokeRect(pad.left, pad.top, pw, ph);
+    ctx.fillStyle = P.ink3;
+    ctx.font = `10px ${P.mono}`;
+    ctx.fillText('SI Coordinate z (mm) · Coral=van Herk · Teal=Causal Tracker', pad.left + pw / 2, h - 6);
+  }
+
+  // --------------------------------------------------------------------------
   // Python Snippet, Methods Paragraph & Printable QA Sheet Builders
   // --------------------------------------------------------------------------
   function buildSuitePythonSnippet(mod, s) {
@@ -1037,6 +1487,28 @@
         `alpha_conf = ${(1 - s.coverage).toFixed(2)}`,
         'b_shells = np.linspace(0.0, b_max, 16)  # Rician noise sigma = 1.0 / snr',
         '# Fit S(b) = exp(-(b*DDC)**alpha) with bounds alpha in [0.20, 1.00]; calibrate q_hat on 60 cal voxels.',
+      ].join('\n');
+    }
+    if (mod === 'spectral_ct') {
+      return [
+        'import numpy as np',
+        '# Polychromatic Dual-Energy Spectral CT · WNLS Decomposition + Split-Conformal UQ',
+        `pair_id, constraint_mode = "${s.spectral_ct.pairId}", "${s.spectral_ct.constraintMode}"`,
+        `n0_flux, a_water, a_iodine_mg, a_ca = 10**${s.spectral_ct.log10Flux.toFixed(2)}, ${s.spectral_ct.aWater.toFixed(1)}, ${s.spectral_ct.aIodineMg.toFixed(1)}, ${s.spectral_ct.aCalcium.toFixed(2)}`,
+        `alpha_conf = ${(1 - s.coverage).toFixed(2)}`,
+        'energies = np.arange(20.0, 151.0, 1.0)  # Kramers spectrum + 33.2 keV Iodine K-edge',
+        '# Simulate Poisson + readout counts, solve WNLS for (a_W, a_I), and calibrate split-conformal intervals.',
+      ].join('\n');
+    }
+    if (mod === 'rt_motion') {
+      return [
+        'import numpy as np',
+        '# Radiotherapy Motion & Causal Drift-Aware Control · Dynamic MLC Interplay UQ',
+        `regime, policy = "${s.rt_motion.regime}", "${s.rt_motion.policy}"`,
+        `drift_mm, amp_mm, gate_mm, mlc_width_mm = ${s.rt_motion.driftMm.toFixed(1)}, ${s.rt_motion.ampMm.toFixed(1)}, ${s.rt_motion.gateMm.toFixed(1)}, ${s.rt_motion.mlcWidthMm.toFixed(1)}`,
+        `alpha_conf = ${(1 - s.coverage).toFixed(2)}`,
+        't_grid = np.arange(0.0, 60.0, 0.5)  # 2 Hz dynamic delivery across CTV [-15, 15] & OAR [21, 36] mm',
+        '# Compare stationary van Herk margins vs strictly causal EWMA tracker + beam-hold gating.',
       ].join('\n');
     }
     return [
@@ -1071,6 +1543,24 @@
         `Upper-wall alpha boundary-railing (${m.railingPct ? m.railingPct.toFixed(1) : '—'}%) and Fisher–CRLB(alpha) (${m.crlbAlpha ? m.crlbAlpha.toFixed(3) : '—'}) were compared against ${covPct}% split-conformal intervals (${m.conformalCoveragePct ? m.conformalCoveragePct.toFixed(1) : '—'}% test coverage; naive asymptotic ${m.naiveCoveragePct ? m.naiveCoveragePct.toFixed(1) : '—'}%).`,
       ].join('\n');
     }
+    if (mod === 'spectral_ct') {
+      const m = res ? res.metrics : {};
+      return [
+        'Polychromatic Dual-Energy Spectral CT Material Decomposition & Conformal UQ:',
+        `Dual-kVp polychromatic transmission measurements (${s.spectral_ct.pairId}, 3.5 mm Al filtration, incident flux N0 = 10^${s.spectral_ct.log10Flux.toFixed(2)} photons/ray, sigma_elec = 12.0 counts) were simulated across 20–150 keV (33.2 keV iodine K-edge) for water = ${s.spectral_ct.aWater.toFixed(1)} g/cm^2, iodine = ${s.spectral_ct.aIodineMg.toFixed(1)} mg/cm^2, and unmodeled calcium = ${s.spectral_ct.aCalcium.toFixed(2)} g/cm^2.`,
+        `Weighted nonlinear least squares (WNLS, ${s.spectral_ct.constraintMode} mode) was evaluated for zero-boundary railing (${m.zeroRailingPct ? m.zeroRailingPct.toFixed(1) : '—'}%) and Fisher–CRLB(a_I) (${m.crlbIodineMg ? m.crlbIodineMg.toFixed(2) : '—'} mg/cm^2).`,
+        `Split-conformal calibration over n = 60 held-out rays achieved ${m.conformalCoveragePct ? m.conformalCoveragePct.toFixed(1) : '—'}% ${covPct}%-target coverage vs. ${m.naiveCoveragePct ? m.naiveCoveragePct.toFixed(1) : '—'}% naive Wald intervals.`,
+      ].join('\n');
+    }
+    if (mod === 'rt_motion') {
+      const m = res ? res.metrics : {};
+      return [
+        'Dynamic MLC Radiotherapy Motion Interplay & Causal Drift-Aware Control:',
+        `Respiratory target trajectories over 60 s (${s.rt_motion.regime}, peak-to-peak amp = ${s.rt_motion.ampMm.toFixed(1)} mm, baseline drift = ${s.rt_motion.driftMm.toFixed(1)} mm) were convolved with a sliding-window MLC aperture (width = ${s.rt_motion.mlcWidthMm.toFixed(1)} mm, Gaussian beam-edge blur sigma_p = 3.2 mm) across CTV [-15, +15] mm and OAR [+21, +36] mm.`,
+        `Under ${s.rt_motion.policy} margin/control (van Herk baseline M = ${m.vanHerkM ? m.vanHerkM.toFixed(2) : '5.50'} mm, gate = ${s.rt_motion.gateMm.toFixed(1)} mm), mean delivered CTV D95 was ${m.meanD95Pct ? m.meanD95Pct.toFixed(1) : '—'}% (OAR mean ${m.meanOarPct ? m.meanOarPct.toFixed(1) : '—'}%, duty cycle ${m.meanDutyPct ? m.meanDutyPct.toFixed(1) : '—'}%).`,
+        `Distribution-free ${covPct}% split-conformal intervals calibrated on n = 60 held-out fractions achieved ${m.conformalCoveragePct ? m.conformalCoveragePct.toFixed(1) : '—'}% D95 coverage vs. ${m.naiveCoveragePct ? m.naiveCoveragePct.toFixed(1) : '—'}% under stationary assumptions.`,
+      ].join('\n');
+    }
     const m = res ? res.metrics : {};
     return [
       'Multi-Echo CPMG T2 Relaxometry, EPG Dictionary Inversion & Conformal UQ:',
@@ -1101,15 +1591,18 @@
       dce: { ...QEngine.DCE_PRESETS.fast_matched },
       anomalous: { ...QEngine.ANOMALOUS_PRESETS.clinical_ceiling },
       cpmg: { ...QEngine.CPMG_PRESETS.wm_dropout },
+      spectral_ct: { ...QEngine.SPECTRAL_PRESETS.clinical_tin },
+      rt_motion: { ...QEngine.RT_PRESETS.drift_breakdown },
     };
 
     // Hydrate ?mod=... and modality query params on boot
     if (typeof window !== 'undefined' && window.location && window.location.search) {
       const q = new URLSearchParams(window.location.search);
       const m = q.get('mod');
-      if (['ivim', 'dce', 'anomalous', 'cpmg'].includes(m)) {
+      if (['ivim', 'dce', 'anomalous', 'cpmg', 'spectral_ct', 'rt_motion'].includes(m)) {
         state.activeMod = m;
       }
+      if (typeof window !== 'undefined') window.__QMRI_ACTIVE_MOD__ = state.activeMod;
       if (q.get('alpha')) {
         const cov = 1.0 - parseFloat(q.get('alpha'));
         if (Math.abs(cov - 0.8) < 0.02) state.coverage = 0.8;
@@ -1141,6 +1634,20 @@
         if (q.get('mu') !== null) state.cpmg.mu = clamp(parseFloat(q.get('mu')) || 0.015, 0, 0.4);
         if (q.get('snr')) state.cpmg.snr = clamp(parseInt(q.get('snr'), 10) || 100, 30, 200);
         if (state.cpmg.tissueMode === 'csf') state.cpmg.trueMwf = 0;
+      } else if (state.activeMod === 'spectral_ct') {
+        if (QEngine.SPECTRAL_CONFIGS[q.get('pair')]) state.spectral_ct.pairId = q.get('pair');
+        if (['constrained', 'unconstrained'].includes(q.get('cmode_ct'))) state.spectral_ct.constraintMode = q.get('cmode_ct');
+        if (q.get('flux')) state.spectral_ct.log10Flux = clamp(parseFloat(q.get('flux')) || 6.18, 4.7, 6.7);
+        if (q.get('aw')) state.spectral_ct.aWater = clamp(parseFloat(q.get('aw')) || 24, 10, 40);
+        if (q.get('ai') !== null) state.spectral_ct.aIodineMg = clamp(parseFloat(q.get('ai')) || 25, 0, 80);
+        if (q.get('aca') !== null) state.spectral_ct.aCalcium = clamp(parseFloat(q.get('aca')) || 0, 0, 1.0);
+      } else if (state.activeMod === 'rt_motion') {
+        if (['stationary', 'baseline_drift', 'amplitude_fatigue', 'cough_transient'].includes(q.get('regime'))) state.rt_motion.regime = q.get('regime');
+        if (['van_herk', 'static_1p5x', 'causal_drift'].includes(q.get('policy'))) state.rt_motion.policy = q.get('policy');
+        if (q.get('drift') !== null) state.rt_motion.driftMm = clamp(parseFloat(q.get('drift')) || 7.5, 0, 12);
+        if (q.get('amp') !== null) state.rt_motion.ampMm = clamp(parseFloat(q.get('amp')) || 6.0, 2, 12);
+        if (q.get('gate') !== null) state.rt_motion.gateMm = clamp(parseFloat(q.get('gate')) || 7.5, 3, 12);
+        if (q.get('mlcw') !== null) state.rt_motion.mlcWidthMm = clamp(parseFloat(q.get('mlcw')) || 12.0, 8, 24);
       }
     }
 
@@ -1152,6 +1659,8 @@
         dce: document.getElementById('suite-ctrl-dce'),
         anomalous: document.getElementById('suite-ctrl-anomalous'),
         cpmg: document.getElementById('suite-ctrl-cpmg'),
+        spectral_ct: document.getElementById('suite-ctrl-spectral'),
+        rt_motion: document.getElementById('suite-ctrl-rt'),
       },
       statusReadout: document.getElementById('suite-mode-readout'),
       warnBadge: document.getElementById('suite-warning-badge'),
@@ -1239,6 +1748,32 @@
       cpmgSnr: document.getElementById('cpmg-ctrl-snr'),
       cpmgSnrVal: document.getElementById('cpmg-val-snr'),
 
+      // Spectral CT inputs
+      spectralPair: document.getElementById('spectral-ctrl-pair'),
+      spectralCmodeBtns: Array.from(document.querySelectorAll('[data-spectral-cmode]')),
+      spectralFlux: document.getElementById('spectral-ctrl-flux'),
+      spectralFluxVal: document.getElementById('spectral-val-flux'),
+      spectralAw: document.getElementById('spectral-ctrl-aw'),
+      spectralAwVal: document.getElementById('spectral-val-aw'),
+      spectralAi: document.getElementById('spectral-ctrl-ai'),
+      spectralAiVal: document.getElementById('spectral-val-ai'),
+      spectralAca: document.getElementById('spectral-ctrl-aca'),
+      spectralAcaVal: document.getElementById('spectral-val-aca'),
+      spectralDesc: document.getElementById('spectral-desc'),
+
+      // RT Motion inputs
+      rtRegime: document.getElementById('rt-ctrl-regime'),
+      rtPolicyBtns: Array.from(document.querySelectorAll('[data-rt-policy]')),
+      rtDrift: document.getElementById('rt-ctrl-drift'),
+      rtDriftVal: document.getElementById('rt-val-drift'),
+      rtAmp: document.getElementById('rt-ctrl-amp'),
+      rtAmpVal: document.getElementById('rt-val-amp'),
+      rtGate: document.getElementById('rt-ctrl-gate'),
+      rtGateVal: document.getElementById('rt-val-gate'),
+      rtMlcw: document.getElementById('rt-ctrl-mlcw'),
+      rtMlcwVal: document.getElementById('rt-val-mlcw'),
+      rtDesc: document.getElementById('rt-desc'),
+
       // Shared dialogs & topbar
       btnCopyLink: document.getElementById('btn-copy-link'),
       btnExportCsv: document.getElementById('btn-export-csv'),
@@ -1256,12 +1791,21 @@
       methodsCopyTip: document.getElementById('methods-copy-tip'),
     };
 
+    if (els.spectralPair && QEngine.SPECTRAL_CONFIGS && els.spectralPair.options.length === 0) {
+      Object.entries(QEngine.SPECTRAL_CONFIGS).forEach(([k, v]) => {
+        const opt = document.createElement('option');
+        opt.value = k;
+        opt.textContent = v.label || k;
+        els.spectralPair.appendChild(opt);
+      });
+    }
+
     // Web Worker with request-ID cancellation
     let worker = null;
     let workerActive = false;
-    const reqSeq = { dce: 0, anomalous: 0, cpmg: 0 };
-    const inFlight = { dce: false, anomalous: false, cpmg: false };
-    const pendingPayload = { dce: null, anomalous: null, cpmg: null };
+    const reqSeq = { dce: 0, anomalous: 0, cpmg: 0, spectral_ct: 0, rt_motion: 0 };
+    const inFlight = { dce: false, anomalous: false, cpmg: false, spectral_ct: false, rt_motion: false };
+    const pendingPayload = { dce: null, anomalous: null, cpmg: null, spectral_ct: null, rt_motion: null };
     let p3HitGeometry = null;
 
     function initWorker() {
@@ -1271,7 +1815,13 @@
         worker = new Worker('./qmri_worker.js');
         worker.onmessage = function (ev) {
           const msg = ev && ev.data ? ev.data : {};
-          const map = { dceResult: 'dce', anomalousResult: 'anomalous', cpmgResult: 'cpmg' };
+          const map = {
+            dceResult: 'dce',
+            anomalousResult: 'anomalous',
+            cpmgResult: 'cpmg',
+            spectralCtResult: 'spectral_ct',
+            rtMotionResult: 'rt_motion',
+          };
           const ch = map[msg.type];
           if (!ch) return;
           inFlight[ch] = false;
@@ -1284,7 +1834,7 @@
         worker.onerror = function () {
           workerActive = false;
           worker = null;
-          inFlight.dce = inFlight.anomalous = inFlight.cpmg = false;
+          Object.keys(inFlight).forEach((k) => { inFlight[k] = false; });
           if (state.activeMod !== 'ivim') dispatch(state.activeMod, buildPayload());
         };
         workerActive = true;
@@ -1316,6 +1866,8 @@
       if (mod === 'dce') onComputed(QEngine.runDCEExperiment(payload), false);
       else if (mod === 'anomalous') onComputed(QEngine.runAnomalousExperiment(payload), false);
       else if (mod === 'cpmg') onComputed(QEngine.runCPMGExperiment(payload), false);
+      else if (mod === 'spectral_ct') onComputed(QEngine.runSpectralCTExperiment(payload), false);
+      else if (mod === 'rt_motion') onComputed(QEngine.runRTMotionExperiment(payload), false);
     }
 
     function buildSearchParams() {
@@ -1350,8 +1902,27 @@
         p.set('mwf', c.trueMwf.toFixed(2));
         p.set('mu', c.mu.toFixed(3));
         p.set('snr', String(c.snr));
+      } else if (mod === 'spectral_ct') {
+        const s = state.spectral_ct;
+        p.set('pair', s.pairId);
+        p.set('cmode_ct', s.constraintMode);
+        p.set('flux', s.log10Flux.toFixed(2));
+        p.set('aw', s.aWater.toFixed(1));
+        p.set('ai', s.aIodineMg.toFixed(1));
+        p.set('aca', s.aCalcium.toFixed(2));
+      } else if (mod === 'rt_motion') {
+        const r = state.rt_motion;
+        p.set('regime', r.regime);
+        p.set('policy', r.policy);
+        p.set('drift', r.driftMm.toFixed(1));
+        p.set('amp', r.ampMm.toFixed(1));
+        p.set('gate', r.gateMm.toFixed(1));
+        p.set('mlcw', r.mlcWidthMm.toFixed(1));
       }
       if (document.documentElement.dataset.theme === 'light') p.set('theme', 'light');
+      if (typeof window !== 'undefined' && window.location && new URLSearchParams(window.location.search).get('tour') === '1') {
+        p.set('tour', '1');
+      }
       return p;
     }
 
@@ -1475,6 +2046,53 @@
               : `White Matter (MWF = ${c.trueMwf.toFixed(2)} · IE = ${(0.95 - c.trueMwf).toFixed(2)} · CSF = 0.05)`;
         }
         CPMG_PRESET_LIST.forEach((p, idx) => {
+          if (els.stepTxts[idx]) els.stepTxts[idx].textContent = p.label;
+        });
+      } else if (mod === 'spectral_ct') {
+        const s = state.spectral_ct;
+        if (els.spectralPair) els.spectralPair.value = s.pairId;
+        els.spectralCmodeBtns.forEach((b) => {
+          const active = b.getAttribute('data-spectral-cmode') === s.constraintMode;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        if (els.spectralFlux) els.spectralFlux.value = String(s.log10Flux);
+        if (els.spectralFluxVal) els.spectralFluxVal.textContent = `10^${s.log10Flux.toFixed(2)}`;
+        if (els.spectralAw) els.spectralAw.value = String(s.aWater);
+        if (els.spectralAwVal) els.spectralAwVal.textContent = `${s.aWater.toFixed(1)} g/cm²`;
+        if (els.spectralAi) els.spectralAi.value = String(s.aIodineMg);
+        if (els.spectralAiVal) els.spectralAiVal.textContent = `${s.aIodineMg.toFixed(1)} mg/cm²`;
+        if (els.spectralAca) els.spectralAca.value = String(s.aCalcium);
+        if (els.spectralAcaVal) els.spectralAcaVal.textContent = `${s.aCalcium.toFixed(2)} g/cm²`;
+        if (els.spectralDesc) {
+          const cfgMeta = QEngine.SPECTRAL_CONFIGS[s.pairId];
+          els.spectralDesc.textContent = cfgMeta
+            ? `${cfgMeta.label} · N₀ = 10^${s.log10Flux.toFixed(2)} photons/ray`
+            : `N₀ = 10^${s.log10Flux.toFixed(2)} photons/ray`;
+        }
+        SPECTRAL_PRESET_LIST.forEach((p, idx) => {
+          if (els.stepTxts[idx]) els.stepTxts[idx].textContent = p.label;
+        });
+      } else if (mod === 'rt_motion') {
+        const r = state.rt_motion;
+        if (els.rtRegime) els.rtRegime.value = r.regime;
+        els.rtPolicyBtns.forEach((b) => {
+          const active = b.getAttribute('data-rt-policy') === r.policy;
+          b.classList.toggle('is-active', active);
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+        if (els.rtDrift) els.rtDrift.value = String(r.driftMm);
+        if (els.rtDriftVal) els.rtDriftVal.textContent = `${r.driftMm.toFixed(1)} mm`;
+        if (els.rtAmp) els.rtAmp.value = String(r.ampMm);
+        if (els.rtAmpVal) els.rtAmpVal.textContent = `${r.ampMm.toFixed(1)} mm`;
+        if (els.rtGate) els.rtGate.value = String(r.gateMm);
+        if (els.rtGateVal) els.rtGateVal.textContent = `${r.gateMm.toFixed(1)} mm`;
+        if (els.rtMlcw) els.rtMlcw.value = String(r.mlcWidthMm);
+        if (els.rtMlcwVal) els.rtMlcwVal.textContent = `${r.mlcWidthMm.toFixed(1)} mm`;
+        if (els.rtDesc) {
+          els.rtDesc.textContent = `${r.regime.replace('_', ' ')} · Policy: ${r.policy} · Gate ±${r.gateMm.toFixed(1)} mm`;
+        }
+        RT_PRESET_LIST.forEach((p, idx) => {
           if (els.stepTxts[idx]) els.stepTxts[idx].textContent = p.label;
         });
       }
@@ -1665,6 +2283,125 @@
         if (els.p2Meta) els.p2Meta.textContent = `Myelin bin shaded (T₂ ≤ 40 ms) · EPG MWF = ${res.spectra.epgMwf.toFixed(3)} vs Naive = ${res.spectra.naiveMwf.toFixed(3)}`;
         if (els.p2Legend) els.p2Legend.innerHTML = '<span><i class="swatch swatch-coral"></i>Naive</span><span><i class="swatch swatch-teal"></i>EPG NNLS</span>';
         if (els.p3Title) els.p3Title.textContent = 'Held-Out MWF Intervals: Naive CRLB vs. Split-Conformal';
+      } else if (mod === 'spectral_ct') {
+        if (els.statusReadout) {
+          els.statusReadout.textContent = `Spectral CT · ${res.params.pairLabel} · ${res.params.constraintMode === 'constrained' ? 'Non-negative a_I ≥ 0' : 'Unconstrained'} · N₀ = 10^${res.params.log10Flux.toFixed(2)}`;
+        }
+        if (els.warnBadge) {
+          if (m.photonStarved) {
+            els.warnBadge.hidden = false;
+            els.warnBadge.textContent = `Photon-Starvation Wall (N₀ = 10^${res.params.log10Flux.toFixed(2)}): ${m.zeroRailingPct.toFixed(0)}% Railing`;
+            els.warnBadge.classList.remove('is-warn');
+          } else if (res.params.aCalcium > 0.1) {
+            els.warnBadge.hidden = false;
+            els.warnBadge.textContent = `Unmodeled Ca/Bone Hardening (+${res.params.aCalcium.toFixed(2)} g/cm²)`;
+            els.warnBadge.classList.add('is-warn');
+          } else {
+            els.warnBadge.hidden = true;
+          }
+        }
+
+        els.kpis[0].label.textContent = 'Iodine Bias (RMSE)';
+        els.kpis[0].val.textContent = `${m.meanBiasMg >= 0 ? '+' : ''}${m.meanBiasMg.toFixed(1)} mg/cm²`;
+        els.kpis[0].sub.textContent = `RMSE ${m.rmseMg.toFixed(1)} mg/cm² (true ${res.params.aIodineMg.toFixed(1)})`;
+        setStatusClass(els.kpis[0].card, Math.abs(m.meanBiasMg) > 6.0 ? 'bad' : Math.abs(m.meanBiasMg) > 2.5 ? 'warn' : 'good');
+
+        els.kpis[1].label.textContent = res.params.constraintMode === 'constrained' ? 'Zero-Railing %' : 'Negative Iodine %';
+        const railVal = res.params.constraintMode === 'constrained' ? m.zeroRailingPct : m.negativePct;
+        els.kpis[1].val.textContent = `${railVal.toFixed(1)}%`;
+        els.kpis[1].sub.textContent = res.params.constraintMode === 'constrained' ? 'Clamped â_I ≤ 0.05 mg/cm²' : 'Unphysical â_I < 0 estimates';
+        setStatusClass(els.kpis[1].card, railVal > 12 ? 'bad' : railVal > 3 ? 'warn' : 'good');
+
+        els.kpis[2].label.textContent = 'CRLB(a_I)';
+        els.kpis[2].val.textContent = Number.isFinite(m.crlbIodineMg) ? `±${m.crlbIodineMg.toFixed(2)} mg/cm²` : '∞';
+        els.kpis[2].sub.textContent = `Conformal q̂ = ±${m.qHatMg.toFixed(1)} mg/cm²`;
+        setStatusClass(els.kpis[2].card, m.crlbIodineMg > 12 ? 'bad' : m.crlbIodineMg > 6 ? 'warn' : 'good');
+
+        els.kpis[3].val.textContent = `${m.naiveCoveragePct.toFixed(1)}%`;
+        els.kpis[3].sub.textContent = 'Polychromatic Wald CI';
+        setStatusClass(els.kpis[3].card, m.naiveCoveragePct >= targetPct - 6.0 ? 'good' : m.naiveCoveragePct >= targetPct - 15.0 ? 'warn' : 'bad');
+
+        els.kpis[4].val.textContent = `${m.conformalCoveragePct.toFixed(1)}%`;
+        els.kpis[4].sub.textContent = `Mean W = ${m.meanConfWidthMg.toFixed(1)} mg/cm²`;
+        setStatusClass(els.kpis[4].card, m.conformalCoveragePct >= targetPct - 7.0 ? 'good' : 'warn');
+
+        if (els.takeaway) {
+          if (m.photonStarved) {
+            els.takeaway.textContent = `Under photon starvation (N₀ = 10^${res.params.log10Flux.toFixed(2)}), Poisson+readout variance pins ${m.zeroRailingPct.toFixed(0)}% of constrained iodine estimates to zero and breaks Wald coverage (${m.naiveCoveragePct.toFixed(1)}%), whereas split-conformal achieves ${m.conformalCoveragePct.toFixed(1)}%.`;
+          } else if (res.params.aCalcium > 0.1) {
+            els.takeaway.textContent = `Unmodeled cortical calcium (+${res.params.aCalcium.toFixed(2)} g/cm²) induces ${m.meanBiasMg >= 0 ? '+' : ''}${m.meanBiasMg.toFixed(1)} mg/cm² beam-hardening bias that collapses naive CRLB intervals to ${m.naiveCoveragePct.toFixed(1)}%, while conformal calibration preserves ${m.conformalCoveragePct.toFixed(1)}%.`;
+          } else {
+            els.takeaway.textContent = `${res.params.pairLabel} cleanly straddles the 33.2 keV iodine K-edge at N₀ = 10^${res.params.log10Flux.toFixed(2)} photons/ray with CRLB ±${m.crlbIodineMg.toFixed(2)} mg/cm² and nominal conformal coverage (${m.conformalCoveragePct.toFixed(1)}%).`;
+          }
+        }
+
+        if (els.p1Kicker) els.p1Kicker.textContent = 'Panel 01 · Dual-kVp Polychromatic Transmission';
+        if (els.p1Title) els.p1Title.textContent = 'Attenuated Photon Spectra & 33.2 keV Iodine K-Edge';
+        if (els.p1Legend) els.p1Legend.innerHTML = '<span><i class="swatch swatch-gold"></i>Low-kVp</span><span><i class="swatch swatch-teal"></i>High-kVp</span><span><i class="swatch swatch-coral"></i>33.2 keV K-Edge</span>';
+        if (els.p2Kicker) els.p2Kicker.textContent = 'Panel 02 · Photon-Starvation Phase Curve';
+        if (els.p2Title) els.p2Title.textContent = 'CRLB(a_I) & Zero-Railing vs. Flux N₀';
+        if (els.p2Meta) els.p2Meta.textContent = `Active N₀ = 10^${res.params.log10Flux.toFixed(2)} · True a_I = ${res.params.aIodineMg.toFixed(1)} mg/cm²`;
+        if (els.p2Legend) els.p2Legend.innerHTML = '<span><i class="swatch swatch-gold"></i>CRLB(a_I)</span><span><i class="swatch swatch-coral"></i>Zero-Rail %</span>';
+        if (els.p3Title) els.p3Title.textContent = 'Held-Out Iodine Intervals (mg/cm²): Naive vs. Split-Conformal';
+      } else if (mod === 'rt_motion') {
+        if (els.statusReadout) {
+          els.statusReadout.textContent = `RT Motion · ${res.params.regime.replace('_', ' ')} · Policy: ${res.params.policy} · van Herk M = ${m.vanHerkM.toFixed(2)} mm`;
+        }
+        if (els.warnBadge) {
+          if (m.meanD95Pct < 94.0) {
+            els.warnBadge.hidden = false;
+            els.warnBadge.textContent = `CTV Underdose Risk: Mean D₉₅ = ${m.meanD95Pct.toFixed(1)}% (< 95% Rx)`;
+            els.warnBadge.classList.remove('is-warn');
+          } else if (m.naiveCoveragePct < targetPct - 10.0) {
+            els.warnBadge.hidden = false;
+            els.warnBadge.textContent = `Stationary Margin CI Collapse (${m.naiveCoveragePct.toFixed(1)}%)`;
+            els.warnBadge.classList.add('is-warn');
+          } else {
+            els.warnBadge.hidden = true;
+          }
+        }
+
+        els.kpis[0].label.textContent = 'Delivered CTV D₉₅';
+        els.kpis[0].val.textContent = `${m.meanD95Pct.toFixed(1)}%`;
+        els.kpis[0].sub.textContent = `Mean deficit: ${m.meanDeficitPct.toFixed(1)}% below 95% Rx`;
+        setStatusClass(els.kpis[0].card, m.meanD95Pct < 92.0 ? 'bad' : m.meanD95Pct < 95.0 ? 'warn' : 'good');
+
+        els.kpis[1].label.textContent = 'OAR Mean Dose';
+        els.kpis[1].val.textContent = `${m.meanOarPct.toFixed(1)}%`;
+        els.kpis[1].sub.textContent = `MLC width ${res.params.mlcWidthMm.toFixed(1)} mm · M = ${m.vanHerkM.toFixed(2)} mm`;
+        setStatusClass(els.kpis[1].card, m.meanOarPct > 38.0 ? 'bad' : m.meanOarPct > 28.0 ? 'warn' : 'good');
+
+        els.kpis[2].label.textContent = 'Beam Duty / Regret';
+        els.kpis[2].val.textContent = `${m.meanDutyPct.toFixed(1)}%`;
+        els.kpis[2].sub.textContent = `Asymmetric regret L = ${m.meanRegret.toFixed(2)}`;
+        setStatusClass(els.kpis[2].card, m.meanRegret > 15.0 ? 'bad' : m.meanRegret > 6.0 ? 'warn' : 'good');
+
+        els.kpis[3].val.textContent = `${m.naiveCoveragePct.toFixed(1)}%`;
+        els.kpis[3].sub.textContent = 'Stationary periodic CI';
+        setStatusClass(els.kpis[3].card, m.naiveCoveragePct >= targetPct - 6.0 ? 'good' : m.naiveCoveragePct >= targetPct - 18.0 ? 'warn' : 'bad');
+
+        els.kpis[4].val.textContent = `${m.conformalCoveragePct.toFixed(1)}%`;
+        els.kpis[4].sub.textContent = `Split q̂ = ±${m.qHat.toFixed(1)}% (W ${m.meanConfWidth.toFixed(1)}%)`;
+        setStatusClass(els.kpis[4].card, m.conformalCoveragePct >= targetPct - 7.0 ? 'good' : 'warn');
+
+        if (els.takeaway) {
+          if (res.params.policy === 'van_herk' && res.params.regime !== 'stationary') {
+            els.takeaway.textContent = `Under ${res.params.regime.replace('_', ' ')} (drift ${res.params.driftMm.toFixed(1)} mm), fixed van Herk margins degrade CTV D₉₅ to ${m.meanD95Pct.toFixed(1)}% and collapse stationary uncertainty intervals to ${m.naiveCoveragePct.toFixed(1)}%. Switch to Causal Drift Tracker to restore coverage.`;
+          } else if (res.params.policy === 'causal_drift') {
+            els.takeaway.textContent = `Causal zero-lookahead EWMA baseline tracking + excursion beam-hold gating (${m.meanDutyPct.toFixed(0)}% duty cycle) lifts delivered CTV D₉₅ to ${m.meanD95Pct.toFixed(1)}% while limiting OAR dose to ${m.meanOarPct.toFixed(1)}%, with ${m.conformalCoveragePct.toFixed(1)}% conformal validity.`;
+          } else {
+            els.takeaway.textContent = `${res.params.policy === 'static_1p5x' ? 'Expanded static 1.5× margins protect CTV at the cost of elevated OAR spill (' + m.meanOarPct.toFixed(1) + '%)' : 'Under stationary breathing, van Herk margins keep CTV D₉₅ = ' + m.meanD95Pct.toFixed(1) + '%'} with split-conformal coverage ${m.conformalCoveragePct.toFixed(1)}%.`;
+          }
+        }
+
+        if (els.p1Kicker) els.p1Kicker.textContent = 'Panel 01 · 60 s Trajectory & Beam-Hold Gating';
+        if (els.p1Title) els.p1Title.textContent = 'Respiratory Excursion x(t) & Causal Tracker μ̂(t)';
+        if (els.p1Legend) els.p1Legend.innerHTML = '<span><i class="swatch swatch-gold"></i>Motion x(t)</span><span><i class="swatch swatch-teal"></i>Causal μ̂(t)</span><span><i class="swatch swatch-coral"></i>Beam Hold</span>';
+        if (els.p2Kicker) els.p2Kicker.textContent = 'Panel 02 · Delivered 1D Dose Profile';
+        if (els.p2Title) els.p2Title.textContent = 'CTV / OAR Dose Distribution: van Herk vs. Causal';
+        if (els.p2Meta) els.p2Meta.textContent = `van Herk D₉₅=${res.comparison.vanHerkD95.toFixed(1)}% vs Causal D₉₅=${res.comparison.causalD95.toFixed(1)}%`;
+        if (els.p2Legend) els.p2Legend.innerHTML = '<span><i class="swatch swatch-gold"></i>Active Fraction</span><span><i class="swatch swatch-teal"></i>Causal</span><span><i class="swatch swatch-coral"></i>van Herk</span>';
+        if (els.p3Title) els.p3Title.textContent = 'Held-Out Delivered D₉₅ (%): Stationary CI vs. Split-Conformal';
       }
     }
 
@@ -1701,6 +2438,38 @@
           unit: '',
         };
       }
+      if (res.modality === 'spectral_ct') {
+        let hiMg = Math.max(55.0, res.params.aIodineMg * 2.2);
+        for (let i = 0; i < res.testResults.length; i++) {
+          const v = res.testResults[i].hat * 1000.0;
+          if (v > hiMg && v <= 200.0) hiMg = v * 1.15;
+        }
+        const yMax = Math.min(200.0, Math.ceil(hiMg / 10) * 10);
+        return {
+          scale: 1000.0,
+          decimals: 1,
+          hatSym: 'â_I',
+          trueVal: res.params.aIodineMg / 1000.0,
+          yMin: 0.0,
+          yMax,
+          ticks: [0.0, yMax / 3, (2 * yMax) / 3, yMax],
+          fmtTick: (v) => v.toFixed(0),
+          unit: 'mg/cm²',
+        };
+      }
+      if (res.modality === 'rt_motion') {
+        return {
+          scale: 1.0,
+          decimals: 1,
+          hatSym: 'D₉₅',
+          trueVal: res.metrics.meanD95Pct,
+          yMin: 45.0,
+          yMax: 105.0,
+          ticks: [50, 70, 85, 95, 100],
+          fmtTick: (v) => `${v.toFixed(0)}%`,
+          unit: '%',
+        };
+      }
       return {
         scale: 1.0,
         decimals: 3,
@@ -1729,6 +2498,12 @@
       } else if (res.modality === 'cpmg') {
         renderCpmgP1(els.cP1, res, vIdx);
         renderCpmgP2(els.cP2, res, vIdx);
+      } else if (res.modality === 'spectral_ct') {
+        renderSpectralP1(els.cP1, res, vIdx);
+        renderSpectralP2(els.cP2, res);
+      } else if (res.modality === 'rt_motion') {
+        renderRtMotionP1(els.cP1, res, vIdx);
+        renderRtMotionP2(els.cP2, res, vIdx);
       }
       p3HitGeometry = renderSuiteCaterpillar(els.cP3, res, cfg, vIdx);
     }
@@ -1747,7 +2522,7 @@
     }
 
     function switchModality(nextMod) {
-      if (!['ivim', 'dce', 'anomalous', 'cpmg'].includes(nextMod)) return;
+      if (!['ivim', 'dce', 'anomalous', 'cpmg', 'spectral_ct', 'rt_motion'].includes(nextMod)) return;
       state.activeMod = nextMod;
       state.activeStep = null;
       state.hoveredIdx = null;
@@ -1777,6 +2552,10 @@
           state.anomalous = { ...QEngine.ANOMALOUS_PRESETS[ANOM_PRESET_LIST[idx].key] };
         } else if (mod === 'cpmg' && CPMG_PRESET_LIST[idx]) {
           state.cpmg = { ...QEngine.CPMG_PRESETS[CPMG_PRESET_LIST[idx].key] };
+        } else if (mod === 'spectral_ct' && SPECTRAL_PRESET_LIST[idx]) {
+          state.spectral_ct = { ...QEngine.SPECTRAL_PRESETS[SPECTRAL_PRESET_LIST[idx].key] };
+        } else if (mod === 'rt_motion' && RT_PRESET_LIST[idx]) {
+          state.rt_motion = { ...QEngine.RT_PRESETS[RT_PRESET_LIST[idx].key] };
         } else {
           return;
         }
@@ -1830,6 +2609,22 @@
     });
     if (els.cpmgMu) els.cpmgMu.addEventListener('input', () => { state.cpmg.mu = parseFloat(els.cpmgMu.value); state.activeStep = null; refreshSuite(); });
     if (els.cpmgSnr) els.cpmgSnr.addEventListener('input', () => { state.cpmg.snr = parseInt(els.cpmgSnr.value, 10); state.activeStep = null; refreshSuite(); });
+
+    // Spectral CT Control Listeners
+    if (els.spectralPair) els.spectralPair.addEventListener('change', () => { state.spectral_ct.pairId = els.spectralPair.value; state.activeStep = null; refreshSuite(); });
+    els.spectralCmodeBtns.forEach((b) => b.addEventListener('click', () => { state.spectral_ct.constraintMode = b.getAttribute('data-spectral-cmode'); state.activeStep = null; refreshSuite(); }));
+    if (els.spectralFlux) els.spectralFlux.addEventListener('input', () => { state.spectral_ct.log10Flux = parseFloat(els.spectralFlux.value); state.activeStep = null; refreshSuite(); });
+    if (els.spectralAw) els.spectralAw.addEventListener('input', () => { state.spectral_ct.aWater = parseFloat(els.spectralAw.value); state.activeStep = null; refreshSuite(); });
+    if (els.spectralAi) els.spectralAi.addEventListener('input', () => { state.spectral_ct.aIodineMg = parseFloat(els.spectralAi.value); state.activeStep = null; refreshSuite(); });
+    if (els.spectralAca) els.spectralAca.addEventListener('input', () => { state.spectral_ct.aCalcium = parseFloat(els.spectralAca.value); state.activeStep = null; refreshSuite(); });
+
+    // RT Motion Control Listeners
+    if (els.rtRegime) els.rtRegime.addEventListener('change', () => { state.rt_motion.regime = els.rtRegime.value; state.activeStep = null; refreshSuite(); });
+    els.rtPolicyBtns.forEach((b) => b.addEventListener('click', () => { state.rt_motion.policy = b.getAttribute('data-rt-policy'); state.activeStep = null; refreshSuite(); }));
+    if (els.rtDrift) els.rtDrift.addEventListener('input', () => { state.rt_motion.driftMm = parseFloat(els.rtDrift.value); state.activeStep = null; refreshSuite(); });
+    if (els.rtAmp) els.rtAmp.addEventListener('input', () => { state.rt_motion.ampMm = parseFloat(els.rtAmp.value); state.activeStep = null; refreshSuite(); });
+    if (els.rtGate) els.rtGate.addEventListener('input', () => { state.rt_motion.gateMm = parseFloat(els.rtGate.value); state.activeStep = null; refreshSuite(); });
+    if (els.rtMlcw) els.rtMlcw.addEventListener('input', () => { state.rt_motion.mlcWidthMm = parseFloat(els.rtMlcw.value); state.activeStep = null; refreshSuite(); });
 
     // Shared Suite Coverage & Resample
     els.covBtns.forEach((btn) => btn.addEventListener('click', () => { state.coverage = parseFloat(btn.getAttribute('data-suite-cov')); state.activeStep = null; refreshSuite(); }));
@@ -1972,7 +2767,7 @@
         <div class="qa-sheet-card">
           <div class="qa-sheet-head">
             <div>
-              <div class="qa-sheet-kicker">qMRI UQ Explorer v6 · Protocol Quality Assurance</div>
+              <div class="qa-sheet-kicker">Medical Physics UQ Explorer v8 · Protocol Quality Assurance</div>
               <h2 class="qa-sheet-title">${escapeHtml(modInfo.label)} Protocol QA Summary</h2>
             </div>
             <div class="qa-sheet-meta">
@@ -2029,10 +2824,15 @@
       dispatch(state.activeMod, buildPayload());
     }
 
-    return {
+    const suiteApi = {
       getState: () => state,
       switchModality,
+      refreshSuite,
     };
+    if (typeof window !== 'undefined') {
+      window.__QMRI_SUITE_API__ = suiteApi;
+    }
+    return suiteApi;
   }
 
   if (typeof document !== 'undefined') {

@@ -1,7 +1,7 @@
 {
-  "name": "qMRI UQ Explorer",
-  "short_name": "qMRI UQ",
-  "description": "Interactive quantitative MRI physics, identifiability diagnostics, and split-conformal uncertainty workbench across IVIM Diffusion, DCE-MRI, Anomalous dMRI, and CPMG T2.",
+  "name": "Medical Physics UQ Explorer",
+  "short_name": "MedPhys UQ",
+  "description": "Interactive quantitative imaging & radiotherapy physics workbench with split-conformal uncertainty quantification across 6 modalities: IVIM Diffusion, DCE-MRI Perfusion, Anomalous dMRI, CPMG T2 / EPG, Spectral CT, and RT Motion.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
