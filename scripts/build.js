@@ -12,6 +12,7 @@ const CANONICAL_FILES = [
   'llms.txt',
   'demo/index.html',
   'demo/styles.css',
+  'demo/ivim_worker.js',
   'demo/ivim_explorer.js',
 ];
 const CHECK = process.argv.includes('--check');
